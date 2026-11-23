@@ -8,7 +8,7 @@ export type StudyNote = {
   drum?: 'kick' | 'snare' | 'hihat';
 };
 export type StudyScore = {
-  title: string; bpm: number; meter: [number, number]; fifths?: number;
+  title: string; subtitle?: string; bpm: number; meter: [number, number]; fifths?: number;
   /** BPM counts this written unit; quarter by default, dotted quarter in compound examples. */
   pulse?: 'quarter' | 'dotted-quarter';
   parts: { name: string; clef: 'treble' | 'bass' | 'percussion'; measures: StudyNote[][] }[];
@@ -63,5 +63,5 @@ export const notationExample = (s: StudyScore): { xml: string; events: SynthEven
     }).join('');
     return `<part id="P${index + 1}">${measures}</part>`;
   }).join('');
-  return { xml: `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><work><work-title>${escape(s.title)}</work-title></work><part-list>${s.parts.map((p, i) => `<score-part id="P${i + 1}"><part-name>${escape(p.name)}</part-name></score-part>`).join('')}</part-list>${parts}</score-partwise>`, events: events.sort((a, b) => a.time - b.time), duration: Math.max(0, ...s.parts.map(p => p.measures.length * bar * quarterSeconds)) };
+  return { xml: `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><work><work-title>${escape(s.title)}</work-title></work>${s.subtitle ? `<movement-title>${escape(s.subtitle)}</movement-title>` : ''}<part-list>${s.parts.map((p, i) => `<score-part id="P${i + 1}"><part-name>${escape(p.name)}</part-name></score-part>`).join('')}</part-list>${parts}</score-partwise>`, events: events.sort((a, b) => a.time - b.time), duration: Math.max(0, ...s.parts.map(p => p.measures.length * bar * quarterSeconds)) };
 };

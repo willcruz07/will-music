@@ -1,5 +1,5 @@
 import { Lightbulb, TriangleAlert } from 'lucide-react';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useMemo, useState } from 'react';
 import { ChordHelp } from '../components/ChordHelp.tsx';
 import { KEYS, SOLFEGE, pcOf, spellNote } from '../lib/chordTheory.ts';
 import { SCALE_LIBRARY, boxTab, fretboardBox, firstBoxFret, rhythmEvents, romanToChord, spellScale, tabEvents } from './theory.ts';
@@ -7,6 +7,7 @@ import type { Block } from './types.ts';
 import { Fretboard, PlayButton, ScaleKeyboard, chordEvents, useStudySynth } from './widgets.tsx';
 import { SheetSelect } from '../ui/SheetSelect.tsx';
 import { NotationBlock } from './NotationBlock.tsx';
+import { scaleScores } from './scaleNotation.ts';
 import type { Instrument } from '../components/ChordDiagram.tsx';
 
 /** **bold** and *italic* inside lesson text. */
@@ -108,10 +109,11 @@ const ScaleBlock = ({ block, id, synth }: { block: Extract<Block, { kind: 'scale
   const tabText = boxTab(box, cavaquinho ? { 1: 'd', 2: 'B', 3: 'G', 4: 'D' } : undefined);
   const asc = info.steps.map((s, i) => ({ time: i * 0.32, dur: 0.3, pitch: 60 + rootPc + s }));
   const up = [...asc, { time: asc.length * 0.32, dur: 0.6, pitch: 72 + rootPc }];
+  const scores = useMemo(() => scaleScores(root, block.scale), [root, block.scale]);
   return (
     <Card title={`${info.name} de ${root}`}>
       <div className="flex flex-wrap items-center gap-3">
-        <KeySelect value={root} onChange={setRoot} label="Tônica" />
+        <KeySelect value={root} onChange={(k) => { synth.stop(); setRoot(k); }} label="Tônica" />
         <PlayButton active={synth.playing === id} onClick={() => synth.play(id, up)} label={info.name} />
       </div>
       <p className="mt-3 text-lg tracking-wide">{notes.join(' · ')}</p>
@@ -123,6 +125,8 @@ const ScaleBlock = ({ block, id, synth }: { block: Extract<Block, { kind: 'scale
       <Fretboard pcs={pcs} root={rootPc} box={start} tuning={tuning} label={`Notas da escala no braço do ${cavaquinho ? 'cavaquinho' : 'violão'}`} />
       <p className="mt-3 text-xs text-muted-foreground">Digitação da posição em tablatura, da corda mais grave para a mais aguda:</p>
       <pre className="thin-scrollbar mt-1 overflow-x-auto rounded-lg bg-background p-3 font-mono text-xs leading-5">{tabText}</pre></>}
+      <NotationBlock score={scores.run} caption={`Execução: ${info.name} de ${root} subindo e descendo`} id={`${id}-run`} synth={synth} />
+      <NotationBlock score={scores.use} caption={`Aplicação: ${info.name} de ${root} em terças e numa frase`} id={`${id}-use`} synth={synth} />
       {block.caption && (
         <p className="mt-2 text-sm text-muted-foreground">
           <Rich text={block.caption} />
