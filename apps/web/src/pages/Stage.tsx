@@ -10,6 +10,8 @@ import { transposeKey } from '../lib/transpose.ts';
 import { applyThemePref, paintBrowserBar } from '../lib/theme.ts';
 import { useWakeLock } from '../lib/wakeLock.ts';
 import { parseChordPro } from '../lib/chart.ts';
+import { ChartDisplaySelect } from '../components/ChartDisplaySelect.tsx';
+import type { ChartDisplay } from '../lib/chartDisplay.ts';
 
 const FONT_KEY = 'wm-stage-font';
 const readFont = () => {
@@ -17,6 +19,16 @@ const readFont = () => {
     return Number(localStorage.getItem(FONT_KEY)) || 28;
   } catch {
     return 28;
+  }
+};
+
+const DISPLAY_KEY = 'wm-stage-display';
+const readDisplay = (): ChartDisplay => {
+  try {
+    const value = localStorage.getItem(DISPLAY_KEY);
+    return value === 'noTabs' || value === 'lyrics' ? value : 'full';
+  } catch {
+    return 'full';
   }
 };
 
@@ -34,6 +46,11 @@ export const Stage = ({ mode = 'list' }: { mode?: 'list' | 'song' | 'shared' }) 
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [pos, setPos] = useState(0);
   const [fontSize, setFontSize] = useState(readFont);
+  const [display, setDisplay] = useState(readDisplay);
+  const changeDisplay = (value: ChartDisplay) => {
+    setDisplay(value);
+    try { localStorage.setItem(DISPLAY_KEY, value); } catch { /* the choice still applies for this visit */ }
+  };
   const [scrolling, setScrolling] = useState(false);
   const [speed, setSpeed] = useState(3);
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +192,7 @@ export const Stage = ({ mode = 'list' }: { mode?: 'list' | 'song' | 'shared' }) 
       className="min-h-dvh bg-background pb-28 text-foreground"
       onTouchStart={(e) => {
         // Dragging the controls (speed slider, footer) must not count as a swipe.
-        const fromControls = (e.target as HTMLElement).closest('footer, header, input');
+        const fromControls = (e.target as HTMLElement).closest('footer, header, input, [role="radiogroup"]');
         const touch = e.touches[0];
         touchStart.current = fromControls || !touch ? null : { x: touch.clientX, y: touch.clientY };
       }}
@@ -219,8 +236,9 @@ export const Stage = ({ mode = 'list' }: { mode?: 'list' | 'song' | 'shared' }) 
         {shared && <p className="mb-4 text-xs text-muted-foreground">{shared.name} · {shared.ownerName} · versão {shared.version}</p>}
         {setlist && <p className="mb-4 text-xs text-muted-foreground">{setlist.name}{entry.song.artist ? ` · ${entry.song.artist}` : ''}</p>}
         {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
+        {entry.chart && <ChartDisplaySelect value={display} onChange={changeDisplay} className="mb-4 max-w-full overflow-x-auto" />}
         {entry.chart ? (
-          <ChartView chordPro={entry.chart.chordPro} transpose={transpose} preferFlats={false} spellKey={shownKey} fontSize={fontSize} />
+          <ChartView display={display} chordPro={entry.chart.chordPro} transpose={transpose} preferFlats={false} spellKey={shownKey} fontSize={fontSize} />
         ) : (
           <p className="text-xl text-muted-foreground">Esta música ainda não tem cifra.</p>
         )}

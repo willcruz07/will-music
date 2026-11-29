@@ -3,6 +3,7 @@ import { parseChordPro } from '../lib/chart.ts';
 import { transposeChord } from '../lib/transpose.ts';
 import { splitChordLabels } from '../lib/chordToken.ts';
 import { lyricWords } from '../lib/chartWords.ts';
+import { chartForDisplay, type ChartDisplay } from '../lib/chartDisplay.ts';
 
 type Props = {
   chordPro: string;
@@ -20,6 +21,8 @@ type Props = {
   onPick?: (lyricLineIndex: number, charIndex: number) => void;
   /** Reading mode: called with the shown chord when it is tapped (to show how to play it). */
   onChordTap?: (chord: string, anchor: DOMRect) => void;
+  /** Reading mode: hide tablatures, or chords too (keep this 'full' wherever lyric lines are matched by index). */
+  display?: ChartDisplay;
 };
 
 /** A chord name; a button when it can be tapped for help. */
@@ -56,8 +59,8 @@ const Words = ({ text, offset, onPick }: { text: string; offset: number; onPick:
   );
 };
 
-export const ChartView = ({ chordPro, transpose, preferFlats, spellKey, fontSize, activeLineIndex = -1, autoScroll = false, highlight = 'background', onPick, onChordTap }: Props) => {
-  const { lines } = useMemo(() => parseChordPro(chordPro), [chordPro]);
+export const ChartView = ({ chordPro, transpose, preferFlats, spellKey, fontSize, activeLineIndex = -1, autoScroll = false, highlight = 'background', onPick, onChordTap, display = 'full' }: Props) => {
+  const { lines } = useMemo(() => parseChordPro(chartForDisplay(chordPro, display)), [chordPro, display]);
   const activeRef = useRef<HTMLDivElement | null>(null);
   const t = (chord: string) => transposeChord(chord, transpose, spellKey ?? preferFlats);
 
