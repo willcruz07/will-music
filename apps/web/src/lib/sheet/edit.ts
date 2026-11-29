@@ -311,6 +311,17 @@ export const addMeasures = (input: Sheet, count: number, after?: number): Sheet 
   return touch(sheet);
 };
 
+/** Writes `source`'s measures over this sheet from measure `from`, adding measures at the end when they run out. */
+export const replaceMeasures = (input: Sheet, from: number, source: Sheet): Sheet => {
+  const sheet = clone(input);
+  sheet.staves.forEach((staff, i) => {
+    const incoming = structuredClone(source.staves[i]?.measures ?? []);
+    while (staff.measures.length < from + incoming.length) staff.measures.push(emptyMeasure());
+    staff.measures.splice(from, incoming.length, ...incoming);
+  });
+  return normalize(touch(sheet));
+};
+
 export const removeMeasure = (input: Sheet, index: number): Sheet => {
   if (input.staves[0]!.measures.length <= 1) return input;
   const sheet = clone(input);

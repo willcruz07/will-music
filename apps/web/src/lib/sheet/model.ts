@@ -29,6 +29,8 @@ export type SheetEvent = {
   dynamic?: Dynamic;
   chordSymbol?: string;
 };
+import type { InstrumentId } from './instruments.ts';
+
 export type Measure = { events: SheetEvent[] };
 export type Staff = { measures: Measure[] };
 
@@ -42,6 +44,8 @@ export type Sheet = {
   /** −1: clef with a small 8 below (guitar and bass read an octave above the sound). */
   clefOctave?: 0 | -1;
   sound: SheetSound;
+  /** Single staff: the instrument it is written for (its sound and transposition). The staff shows written notes. */
+  instrument?: InstrumentId;
   keyFifths: number;
   timeSignature: { beats: number; unit: 2 | 4 | 8 };
   /** Beats per minute of the time signature's unit. */
@@ -121,7 +125,7 @@ export const NOTE_NAMES: Record<Step, string> = { C: 'Dó', D: 'Ré', E: 'Mi', F
 
 export type NewSheetInput = {
   title: string; author: string; staffType: StaffType; sound: SheetSound; clef?: Clef;
-  keyFifths: number; timeSignature: Sheet['timeSignature']; tempo: number; measures: number; songId?: string;
+  keyFifths: number; timeSignature: Sheet['timeSignature']; tempo: number; measures: number; songId?: string; instrument?: InstrumentId;
 };
 
 export const createSheet = (input: NewSheetInput): Sheet => {
@@ -137,6 +141,7 @@ export const createSheet = (input: NewSheetInput): Sheet => {
     ...(clef ? { clef } : {}),
     ...(input.staffType === 'single' && (sound === 'guitar' || sound === 'bass') ? { clefOctave: -1 as const } : {}),
     sound,
+    ...(input.staffType === 'single' && input.instrument ? { instrument: input.instrument } : {}),
     keyFifths: input.staffType === 'drums' ? 0 : input.keyFifths,
     timeSignature: input.timeSignature,
     tempo: input.tempo,

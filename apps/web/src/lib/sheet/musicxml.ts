@@ -3,6 +3,8 @@
 import { escape } from '@will-music/engine';
 import { DRUM_MIDI, type DrumPiece, type NotePitch, NOTE_NAMES, type Sheet, type SheetEvent, eventTicks, isDrum, measureTicks, staffClef } from './model.ts';
 
+import { INSTRUMENTS } from './instruments.ts';
+
 const PROGRAM: Record<Sheet['sound'], number> = { piano: 1, guitar: 25, bass: 34, melody: 74, drums: 1 };
 const INSTRUMENT_NAME: Record<Sheet['sound'], string> = { piano: 'Piano', guitar: 'Violão', bass: 'Baixo', melody: 'Melodia', drums: 'Bateria' };
 /** Where each drum piece sits on the five-line percussion staff, and its notehead. */
@@ -98,18 +100,22 @@ const staffMeasureXml = (sheet: Sheet, staffIndex: number, m: number, voice: num
 export const sheetToMusicXml = (sheet: Sheet, opts: MusicXmlOptions = {}): string => {
   const drums = sheet.staffType === 'drums';
   const piano = sheet.staffType === 'piano';
-  const name = escape(INSTRUMENT_NAME[sheet.sound]);
+  const instrument = sheet.staffType === 'single' && sheet.instrument ? INSTRUMENTS[sheet.instrument] : undefined;
+  const name = escape(instrument?.name ?? INSTRUMENT_NAME[sheet.sound]);
   const instruments = drums
     ? (Object.keys(DRUM_MIDI) as DrumPiece[]).map((d) => `<score-instrument id="P1-${d}"><instrument-name>${d}</instrument-name></score-instrument>`).join('')
       + (Object.keys(DRUM_MIDI) as DrumPiece[]).map((d) => `<midi-instrument id="P1-${d}"><midi-channel>10</midi-channel><midi-unpitched>${DRUM_MIDI[d] + 1}</midi-unpitched></midi-instrument>`).join('')
-    : `<score-instrument id="P1-I1"><instrument-name>${name}</instrument-name></score-instrument><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>${PROGRAM[sheet.sound]}</midi-program></midi-instrument>`;
+    : `<score-instrument id="P1-I1"><instrument-name>${name}</instrument-name></score-instrument><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>${instrument?.program ?? PROGRAM[sheet.sound]}</midi-program></midi-instrument>`;
   const unit = sheet.timeSignature.unit;
   const quarterBpm = Math.round((sheet.tempo * 4) / unit);
   const total = measureTicks(sheet);
   const measures = sheet.staves[0]!.measures.map((_, m) => {
     let head = '';
     if (m === 0) {
-      const transpose = sheet.staffType === 'single' && sheet.clefOctave === -1 ? '<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>' : '';
+      const semitones = instrument ? instrument.transpose : sheet.staffType === 'single' && sheet.clefOctave === -1 ? -12 : 0;
+      const steps = instrument ? instrument.diatonic : semitones === -12 ? -7 : 0;
+      const octaves = Math.trunc(semitones / 12);
+      const transpose = semitones ? `<transpose><diatonic>${steps - octaves * 7}</diatonic><chromatic>${semitones - octaves * 12}</chromatic>${octaves ? `<octave-change>${octaves}</octave-change>` : ''}</transpose>` : '';
       const clefs = piano ? clefXml(sheet, 0, 1) + clefXml(sheet, 1, 2) : clefXml(sheet, 0);
       head = `<attributes><divisions>24</divisions><key><fifths>${sheet.keyFifths}</fifths></key><time><beats>${sheet.timeSignature.beats}</beats><beat-type>${unit}</beat-type></time>${piano ? '<staves>2</staves>' : ''}${clefs}${transpose}</attributes>`;
       head += `<direction placement="above"><direction-type><metronome><beat-unit>${UNIT_TYPE[unit] ?? 'quarter'}</beat-unit><per-minute>${sheet.tempo}</per-minute></metronome></direction-type><sound tempo="${quarterBpm}"/></direction>`;

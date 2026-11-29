@@ -1,10 +1,11 @@
+import { INSTRUMENTS } from '../../lib/sheet/instruments.ts';
 import { FilePlus2, GraduationCap, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { type Sheet, SOUND_LABELS } from '../../lib/sheet/model.ts';
 import { listSharedSheets, listSheets, type SharedSheetRecord } from '../../lib/sheet/store.ts';
 
-const kind = (sheet: Sheet) => (sheet.staffType === 'piano' ? 'Piano' : sheet.staffType === 'drums' ? 'Bateria' : SOUND_LABELS[sheet.sound]);
+const kind = (sheet: Sheet) => (sheet.staffType === 'piano' ? 'Piano' : sheet.staffType === 'drums' ? 'Bateria' : sheet.instrument ? INSTRUMENTS[sheet.instrument].name : SOUND_LABELS[sheet.sound]);
 const meter = (sheet: Sheet) => `${sheet.timeSignature.beats}/${sheet.timeSignature.unit}`;
 
 /** Written scores of this device and the ones opened from a teacher's link, with the button to start a new one. */
@@ -17,7 +18,7 @@ export const SheetLibrary = ({ query = '' }: { query?: string }) => {
   const mine = sheets.filter((s) => match(`${s.title} ${s.author}`));
   const others = shared.filter((r) => match(`${r.sheet.title} ${r.ownerName}`));
   return (
-    <div className="mb-6">
+    <div className="mb-6 mt-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">Partituras escritas</h2>
         <span className="flex-1" />

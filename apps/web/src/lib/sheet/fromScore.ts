@@ -3,10 +3,10 @@
  * editable written score. The grid is four sixteenths per beat in 4/4, so the result is always 4/4; only the chosen
  * span of measures is converted (whole songs would be too heavy to edit on a phone).
  */
-import { type ChordSegment, type DrumHit, type KeyResult, chordsToHarmony, keyFifths, type NoteEvent, tickAt, toDisplayLabel } from '@will-music/engine';
+import { type ChordSegment, type DrumHit, type Grid, type KeyResult, chordsToHarmony, keyFifths, type NoteEvent, tickAt, toDisplayLabel } from '@will-music/engine';
 import type { ScoreRecord, Song } from '../db.ts';
 import { scoreGrid } from '../score.ts';
-import { createSheet, type Pitch, type Sheet, type SheetEvent, spellMidi, splitTicks } from './model.ts';
+import { createSheet, type NewSheetInput, type Pitch, type Sheet, type SheetEvent, spellMidi, splitTicks } from './model.ts';
 import { normalize } from './edit.ts';
 
 export type EditableType = 'melody' | 'keys' | 'drums';
@@ -17,7 +17,7 @@ const SIXTEENTH = 6; // model ticks per grid step
 const STEPS_PER_BAR = 16;
 
 /** Each event of a staff: notes starting together form a chord, cut where the next onset starts. */
-const itemsFromNotes = (notes: readonly NoteEvent[], grid: NonNullable<ReturnType<typeof scoreGrid>>, flats: boolean, chords = true): Item[] => {
+const itemsFromNotes = (notes: readonly NoteEvent[], grid: Grid, flats: boolean, chords = true, accents = true): Item[] => {
   const mean = notes.reduce((n, x) => n + x.velocity, 0) / Math.max(1, notes.length);
   const byStart = new Map<number, { end: number; pitches: number[]; velocity: number }>();
   for (const n of notes) {
@@ -32,7 +32,7 @@ const itemsFromNotes = (notes: readonly NoteEvent[], grid: NonNullable<ReturnTyp
   return starts.map((start, i) => {
     const slot = byStart.get(start)!;
     const end = Math.min(slot.end, starts[i + 1] ?? Infinity);
-    return { start, dur: Math.max(1, end - start), pitches: slot.pitches.sort((a, b) => a - b).map((p) => spellMidi(p, flats)), accent: slot.velocity > mean * 1.3 };
+    return { start, dur: Math.max(1, end - start), pitches: slot.pitches.sort((a, b) => a - b).map((p) => spellMidi(p, flats)), accent: accents && slot.velocity > mean * 1.3 };
   });
 };
 
@@ -103,6 +103,36 @@ const itemsFor = (type: EditableType, analysis: AnalysisLike, score: ScoreRecord
   return score.drums ? itemsFromHits(score.drums.hits, grid) : null;
 };
 
+/** Puts the items into the sheet's staves; piano splits by register, from middle C up to the right hand. */
+const fillStaves = (sheet: Sheet, items: Item[], fromBar: number, bars: number, chordAt: Map<number, string>) => {
+  if (sheet.staffType === 'piano') {
+    const hand = (right: boolean) => items.map((it) => ({ ...it, pitches: it.pitches.filter((p) => 'step' in p && ((p.octave + 1) * 12 >= 60) === right) })).filter((it) => it.pitches.length);
+    sheet.staves[0]!.measures = toMeasures(hand(true), fromBar, bars, chordAt).map((events) => ({ events }));
+    sheet.staves[1]!.measures = toMeasures(hand(false), fromBar, bars, new Map()).map((events) => ({ events }));
+  } else {
+    sheet.staves[0]!.measures = toMeasures(items, fromBar, bars, chordAt).map((events) => ({ events }));
+  }
+};
+
+/**
+ * A recording played to a metronome (note times in seconds from the downbeat of bar 1) as a new 4/4 sheet. The tempo is
+ * known, so the grid needs no guessing; `step` is the smallest written value notes snap to.
+ */
+export const recordingToSheet = (input: Omit<NewSheetInput, 'measures' | 'timeSignature'>, notes: readonly NoteEvent[], step: 'sixteenth' | 'eighth'): Sheet => {
+  const beat = 60 / input.tempo;
+  const snap = step === 'eighth' ? beat / 2 : beat / 4;
+  const snapped = notes.map((n) => { const start = Math.max(0, Math.round(n.start / snap) * snap); return { ...n, start, end: Math.max(start + snap, Math.round(n.end / snap) * snap) }; });
+  // Hands are split before grouping, so a held bass note is not cut by the melody above it. No accents: MIDI
+  // velocity is the player's touch, not a written mark.
+  const hands = input.staffType === 'piano' ? [snapped.filter((n) => n.pitch >= 60), snapped.filter((n) => n.pitch < 60)] : [snapped];
+  const staves = hands.map((part) => itemsFromNotes(part, { bpm: input.tempo, origin: 0, tick: beat / 4 }, input.keyFifths < 0, true, false));
+  if (!staves.some((items) => items.length)) throw new Error('Nenhuma nota foi gravada.');
+  const bars = Math.max(1, Math.min(200, Math.ceil(Math.max(...staves.map(lastStep)) / STEPS_PER_BAR)));
+  const sheet = createSheet({ ...input, timeSignature: { beats: 4, unit: 4 }, measures: bars });
+  staves.forEach((items, i) => { sheet.staves[i]!.measures = toMeasures(items, 0, bars, new Map()).map((events) => ({ events })); });
+  return normalize(sheet);
+};
+
 export const scoreToSheet = (type: EditableType, song: Pick<Song, 'id' | 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, range: { from: number; to: number }, author: string): Sheet => {
   const grid = scoreGrid(type, analysis, score);
   const items = itemsFor(type, analysis, score);
@@ -117,16 +147,6 @@ export const scoreToSheet = (type: EditableType, song: Pick<Song, 'id' | 'title'
     title: `${song.title} (${label}, compassos ${range.from}–${range.from + bars - 1})`, author, staffType, sound: type === 'drums' ? 'drums' : type === 'keys' ? 'piano' : 'melody',
     keyFifths: keyFifths(analysis?.key), timeSignature: { beats: 4, unit: 4 }, tempo: Math.round(grid.bpm), measures: bars, songId: song.id,
   });
-  if (type === 'keys') {
-    // Split by register: from middle C up to the right hand, below to the left.
-    const right = items.map((it) => ({ ...it, pitches: it.pitches.filter((p) => 'step' in p && (p.octave + 1) * 12 >= 60) })).filter((it) => it.pitches.length);
-    const left = items.map((it) => ({ ...it, pitches: it.pitches.filter((p) => 'step' in p && (p.octave + 1) * 12 < 60) })).filter((it) => it.pitches.length);
-    const rightBars = toMeasures(right, fromBar, bars, chordAt);
-    const leftBars = toMeasures(left, fromBar, bars, new Map());
-    sheet.staves[0]!.measures = rightBars.map((events) => ({ events }));
-    sheet.staves[1]!.measures = leftBars.map((events) => ({ events }));
-  } else {
-    sheet.staves[0]!.measures = toMeasures(items, fromBar, bars, chordAt).map((events) => ({ events }));
-  }
+  fillStaves(sheet, items, fromBar, bars, chordAt);
   return normalize(sheet);
 };

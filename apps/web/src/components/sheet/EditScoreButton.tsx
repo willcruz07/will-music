@@ -29,11 +29,10 @@ export const EditScoreButton = ({ type, song, analysis, score }: { type: ScoreTy
   const create = () => {
     if (!range) return;
     setBusy(true);
-    void Promise.all([import('../../lib/sheet/fromScore.ts'), import('../../lib/sheet/store.ts')])
-      .then(async ([m, store]) => {
+    void import('../../lib/sheet/fromScore.ts')
+      .then((m) => {
         const sheet = m.scoreToSheet(editable, song, analysis, score, range, user?.name ?? '');
-        await store.saveSheet(sheet);
-        navigate(`/partitura/${sheet.id}`);
+        navigate(`/partitura/${sheet.id}`, { state: { draft: sheet } });
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Não foi possível abrir no editor.'))
       .finally(() => setBusy(false));
