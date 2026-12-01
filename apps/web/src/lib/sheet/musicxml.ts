@@ -15,7 +15,7 @@ const DRUM_DISPLAY: Record<DrumPiece, { step: string; octave: number; head?: str
 const UNIT_TYPE: Record<number, string> = { 2: 'half', 4: 'quarter', 8: 'eighth' };
 
 export type MusicXmlOptions = {
-  /** Writes each note's name (Dó, Ré…) under it, for reading practice. */
+  /** Writes each note's name (C, D…) under it, for reading practice. */
   noteNames?: boolean;
 };
 

@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, GraduationCap, Minus, Pause, Play, Plus, Printer, Redo2, Save, Share2, Square, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Delete, Download, GraduationCap, Keyboard, Minus, Pause, Play, Plus, Printer, Redo2, Save, Share2, SkipBack, SkipForward, Square, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { type SheetPlayerState, SheetView, type SheetViewHandle } from '../components/sheet/SheetView.tsx';
@@ -7,13 +7,14 @@ import { chordPitches } from '../lib/sheet/chords.ts';
 import { INSTRUMENTS, writtenOffset } from '../lib/sheet/instruments.ts';
 import { SheetShare } from '../components/sheet/SheetShare.tsx';
 import { MidiRecorder } from '../components/sheet/MidiRecorder.tsx';
+import { fittingOctaves, PianoKeyboard } from '../components/sheet/PianoKeyboard.tsx';
 import type { NoteEvent } from '@will-music/engine';
 import { downloadText } from '../lib/score.ts';
 import {
   addMeasures, addPitch, clampCursor, replaceMeasures, type Cursor, deleteAt, type EditResult, nearestPitch, placeEvent, removeMeasure,
   setChordSymbol, setDynamic, setFingering, stepCursor, switchStaff, tieForward, toggleArticulation, toggleDot, transposeAt,
 } from '../lib/sheet/edit.ts';
-import { type Articulation, DRUM_LABELS, DRUM_PIECES, type DrumPiece, type DurationName, type Dynamic, isDrum, NOTE_NAMES, type Sheet, type SheetEvent, staffClef, STEPS, type Step } from '../lib/sheet/model.ts';
+import { type Articulation, DRUM_LABELS, DRUM_PIECES, type DrumPiece, type DurationName, type Dynamic, isDrum, NOTE_NAMES, type NotePitch, type Sheet, type SheetEvent, midiOf, spellMidi, staffClef, STEPS, type Step } from '../lib/sheet/model.ts';
 import { sheetToMusicXml } from '../lib/sheet/musicxml.ts';
 import { recordingToSheet } from '../lib/sheet/fromScore.ts';
 import { deleteSheet, getSheet, saveSheet } from '../lib/sheet/store.ts';
@@ -33,6 +34,9 @@ const ARTICULATIONS: { id: Articulation; label: string; glyph: string }[] = [
 const DYNAMICS: Dynamic[] = ['pp', 'p', 'mp', 'mf', 'f', 'ff'];
 const LETTER_KEYS: Record<string, Step> = { c: 'C', d: 'D', e: 'E', f: 'F', g: 'G', a: 'A', b: 'B' };
 
+const KEYS_KEY = 'wm-sheet-keyboard';
+const OCTAVES_KEY = 'wm-sheet-octaves';
+const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* applies for this visit */ } };
 const chip = (active: boolean) => `inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border px-2 text-sm font-semibold transition-colors ${active ? 'border-primary bg-primary/15 text-chord' : 'border-border bg-surface hover:bg-muted'}`;
 
 /** The score editor: duration first, then the note; measures always stay complete. */
@@ -51,6 +55,11 @@ export const SheetEditor = () => {
   const [midiStep, setMidiStep] = useState<'sixteenth' | 'eighth'>(() => (location.state as { midiStep?: 'sixteenth' | 'eighth' } | null)?.midiStep ?? 'sixteenth');
   const [chords, setChords] = useState(false);
   const [player, setPlayer] = useState<SheetPlayerState | null>(null);
+  // Drawn keyboard: shown or not and how many octaves, remembered on this device.
+  const [keys, setKeys] = useState(() => { try { return localStorage.getItem(KEYS_KEY) === '1'; } catch { return false; } });
+  const [octaves, setOctaves] = useState(() => { try { return Number(localStorage.getItem(OCTAVES_KEY)) || fittingOctaves(window.innerWidth); } catch { return fittingOctaves(window.innerWidth); } });
+  const [startOctave, setStartOctave] = useState<number | null>(null);
+  const [sounding, setSounding] = useState<number[]>([]);
   const past = useRef<Sheet[]>([]);
   const future = useRef<Sheet[]>([]);
   const view = useRef<SheetViewHandle>(null);
@@ -98,7 +107,7 @@ export const SheetEditor = () => {
     if (result.error) { setNotice(result.error); return; }
     setNotice(null);
     setSheet((current) => {
-      if (current && result.sheet !== current) { past.current.push(current); if (past.current.length > 200) past.current.shift(); future.current = []; }
+      if (current && result.sheet !== current) { if (past.current[past.current.length - 1] !== current) past.current.push(current); if (past.current.length > 200) past.current.shift(); future.current = []; }
       return result.sheet;
     });
     setCursor(clampCursor(result.sheet, result.cursor));
@@ -177,6 +186,21 @@ export const SheetEditor = () => {
     if (addToChord && selected) { commit(addPitch(sheet, selected, nearestPitch(sheet, selected, step)), { hear: true }); return; }
     commit(placeEvent(sheet, cursor, { kind: 'note', ...value(), pitches: [nearestPitch(sheet, cursor, step)] }), { hear: true });
   };
+  const enterMidi = (midi: number, addToChord = chordMode) => {
+    if (!sheet) return;
+    const pitch = spellMidi(midi, sheet.keyFifths < 0);
+    if (addToChord && selected) { commit(addPitch(sheet, selected, pitch), { hear: true }); return; }
+    commit(placeEvent(sheet, cursor, { kind: 'note', ...value(), pitches: [pitch] }), { hear: true });
+  };
+  // Erases the note just written (the selected one, else the one before the cursor) and writes the next one there.
+  const eraseLast = () => {
+    if (!sheet) return;
+    const at = selected ?? stepCursor(sheet, cursor, -1);
+    const result = deleteAt(sheet, at);
+    if (result.sheet === sheet) return;
+    commit(result);
+    setSelected(null);
+  };
   const enterDrum = (drum: DrumPiece, addToChord = chordMode) => {
     if (!sheet) return;
     if (addToChord && selected) { commit(addPitch(sheet, selected, { drum }), { hear: true }); return; }
@@ -207,7 +231,8 @@ export const SheetEditor = () => {
       if (key === 't' && selected) { event.preventDefault(); commit(tieForward(sheet, selected, value()), { hear: true }); return; }
       if (key === 'arrowright' || key === 'arrowleft') { event.preventDefault(); const next = stepCursor(sheet, cursor, key === 'arrowright' ? 1 : -1); setCursor(next); setSelected(next); return; }
       if (key === 'arrowup' || key === 'arrowdown') { event.preventDefault(); commit(transposeAt(sheet, target, key === 'arrowup' ? 1 : -1), { hear: true }); return; }
-      if (key === 'delete' || key === 'backspace') { event.preventDefault(); commit(deleteAt(sheet, target)); return; }
+      if (key === 'delete') { event.preventDefault(); commit(deleteAt(sheet, target)); return; }
+      if (key === 'backspace') { event.preventDefault(); eraseLast(); return; }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -267,18 +292,28 @@ export const SheetEditor = () => {
           ? <button type="button" aria-pressed={chordMode} title="Acrescentar à peça selecionada · Shift+tecla" className={chip(chordMode)} onClick={() => setChordMode((v) => !v)}>Junto</button>
           : <button type="button" aria-haspopup="dialog" aria-pressed={chordMode} title="Acordes: escolher e inserir vários" className={chip(chordMode)} onClick={() => setChords(true)}>Acorde</button>}
         <span className="mx-1 h-8 w-px bg-border" />
-        <IconButton label="Apagar (vira pausa)" onClick={() => commit(deleteAt(sheet, target))}><Trash2 className="size-4" /></IconButton>
-        <IconButton label="Desfazer" disabled={!past.current.length} onClick={undo}><Undo2 className="size-4" /></IconButton>
+        <Button variant="outline" className="min-h-11" title="Apaga a nota escrita por último (Backspace)" onClick={eraseLast}><Delete className="size-4" /> Apagar nota</Button>
+        <Button variant="outline" className="min-h-11" title="Desfazer · Ctrl+Z" disabled={!past.current.length} onClick={undo}><Undo2 className="size-4" /> Desfazer</Button>
         <IconButton label="Refazer" disabled={!future.current.length} onClick={redo}><Redo2 className="size-4" /></IconButton>
         {sheet.staffType === 'piano' && <Button variant="outline" className="min-h-11" onClick={() => { const next = switchStaff(sheet, cursor); setCursor(next); setSelected(null); }}>{cursor.staff === 0 ? 'Mão direita' : 'Mão esquerda'}</Button>}
       </div>
 
-      {/* Note entry: a one-octave keyboard, or the drum kit. */}
+      {/* Note entry: letter buttons or the drawn keyboard, or the drum kit. */}
       <div className="mt-2 flex flex-wrap gap-1.5" aria-label={drums ? 'Peças da bateria' : 'Notas'}>
         {drums
           ? DRUM_PIECES.map((d) => <button key={d} type="button" className={`${chip(false)} px-3`} onClick={() => enterDrum(d)}>{DRUM_LABELS[d]}</button>)
-          : STEPS.map((step) => <button key={step} type="button" title={`${NOTE_NAMES[step]} · tecla ${step}`} className={`${chip(false)} min-w-12 flex-col leading-tight`} onClick={() => enterStep(step)}><span>{NOTE_NAMES[step]}</span><span className="text-[10px] font-normal text-muted-foreground">{step}</span></button>)}
+          : <>
+            {!keys && STEPS.map((step) => <button key={step} type="button" title={`${NOTE_NAMES[step]} · tecla ${step}`} className={`${chip(false)} min-w-12`} onClick={() => enterStep(step)}>{NOTE_NAMES[step]}</button>)}
+            <button type="button" aria-pressed={keys} className={`${chip(keys)} px-3`} onClick={() => { setKeys(!keys); remember(KEYS_KEY, keys ? '0' : '1'); }}><Keyboard className="mr-1.5 size-4" /> {keys ? 'Esconder teclado' : 'Teclado'}</button>
+          </>}
       </div>
+      {!drums && keys && (() => {
+        const span = Math.min(octaves, 7);
+        const start = Math.max(1, Math.min(8 - span, startOctave ?? (staffClef(sheet, cursor.staff) === 'bass' ? 2 : 4) - Math.floor((span - 1) / 2)));
+        const lit = new Set(sounding.length ? sounding : (event?.pitches ?? []).filter((p): p is NotePitch => !isDrum(p)).map(midiOf));
+        return <PianoKeyboard octaves={span} startOctave={start} lit={lit} onKey={(m) => enterMidi(m)}
+          onOctaves={(n) => { setOctaves(n); remember(OCTAVES_KEY, String(n)); }} onShift={(d) => setStartOctave(start + d)} />;
+      })()}
       {notice && <p role="alert" className="mt-2 text-sm text-danger">{notice}</p>}
 
       {/* Player: hear everything written or recorded. */}
@@ -286,7 +321,9 @@ export const SheetEditor = () => {
         <button type="button" disabled={!player?.ready || recording} onClick={() => view.current?.playPause()} aria-label={player?.playing ? 'Pausar' : 'Tocar a partitura'} className="inline-flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
           {player?.playing ? <Pause className="size-5" /> : <Play className="ml-0.5 size-5" />}
         </button>
-        <IconButton label="Parar" disabled={!player?.ready} onClick={() => view.current?.stop()}><Square className="size-4" /></IconButton>
+        <IconButton label="Compasso anterior" disabled={!player?.ready || recording} onClick={() => view.current?.seekBar(-1)}><SkipBack className="size-4" /></IconButton>
+        <IconButton label="Próximo compasso" disabled={!player?.ready || recording} onClick={() => view.current?.seekBar(1)}><SkipForward className="size-4" /></IconButton>
+        <IconButton label="Parar e voltar ao início" disabled={!player?.ready} onClick={() => view.current?.stop()}><Square className="size-4" /></IconButton>
         <button type="button" aria-pressed={!!player?.metronome} disabled={!player?.ready} className={chip(!!player?.metronome)} onClick={() => view.current?.setMetronome(!player?.metronome)}>Metrônomo</button>
         <span className="inline-flex items-center rounded-xl border border-border" role="group" aria-label="Andamento do metrônomo">
           <IconButton label="Diminuir o andamento" disabled={sheet.tempo <= 30} onClick={() => changeTempo(sheet.tempo - 2)}><Minus className="size-4" /></IconButton>
@@ -298,7 +335,7 @@ export const SheetEditor = () => {
       </div>
 
       <div className="mt-3">
-        <SheetView xml={xml} cursor={cursor} selected={selected} onPick={pick} handle={view} onState={setPlayer} />
+        <SheetView xml={xml} cursor={cursor} selected={selected} onPick={pick} handle={view} onState={setPlayer} onNotes={keys ? setSounding : undefined} />
       </div>
 
       {/* Marks for the selected note. */}
@@ -328,7 +365,7 @@ export const SheetEditor = () => {
         <Button variant="ghost" onClick={() => view.current?.print()}><Printer className="size-4" /> Imprimir</Button>
         <Button variant="ghost" onClick={() => void confirmDialog({ title: 'Excluir partitura?', message: 'Ela sai deste aparelho. Uma cópia compartilhada continua no link até você parar de compartilhar.', confirmLabel: 'Excluir', cancelLabel: 'Manter' }).then(async (ok) => { if (ok) { await deleteSheet(sheet.id); navigate('/?aba=partituras'); } })}><Trash2 className="size-4" /> Excluir</Button>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">No computador: escolha a figura (1 a 5), digite a nota (C D E F G A B), 0 para pausa, ponto com “.”, T liga, setas ↑↓ mudam meio tom, Ctrl+↑↓ a oitava, Shift+letra forma acorde, Ctrl+Z desfaz.</p>
+      <p className="mt-3 text-xs text-muted-foreground">No computador: escolha a figura (1 a 5), digite a nota (C D E F G A B), 0 para pausa, ponto com “.”, T liga, setas ↑↓ mudam meio tom, Ctrl+↑↓ a oitava, Shift+letra forma acorde, Backspace apaga a última nota, Delete apaga a selecionada, Ctrl+Z desfaz.</p>
 
       {chords && <ChordDrawer figureLabel={FIGURES.find((f) => f.duration === figure.duration)!.label.toLowerCase()} chordMode={chordMode} onChordMode={setChordMode} onInsert={insertChords} onClose={() => setChords(false)} />}
       {sharing && <SheetShare sheet={sheet} onChange={(next) => { setSheet(next); save(next); }} onClose={() => setSharing(false)} />}

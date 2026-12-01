@@ -15,6 +15,8 @@ export type SheetViewHandle = {
   /** Plays the event under the cursor (hearing a note right after writing it). */
   preview: (at: Cursor) => void;
   print: () => void;
+  /** Moves playback one measure back (-1) or forward (+1). */
+  seekBar: (delta: number) => void;
 };
 
 const BASE = import.meta.env.BASE_URL;
@@ -24,7 +26,7 @@ const BASE = import.meta.env.BASE_URL;
  * picks the note under the pointer and the cursor box marks the event being edited; in study mode the playback cursor
  * follows the music.
  */
-export const SheetView = ({ xml, cursor, selected, onPick, interactive = false, handle, onState }: {
+export const SheetView = ({ xml, cursor, selected, onPick, interactive = false, handle, onState, onNotes }: {
   xml: string;
   /** Where the next note goes (dashed box). */
   cursor?: Cursor | null;
@@ -35,7 +37,11 @@ export const SheetView = ({ xml, cursor, selected, onPick, interactive = false, 
   interactive?: boolean;
   handle?: Ref<SheetViewHandle>;
   onState?: (state: SheetPlayerState) => void;
+  /** Written MIDI notes sounding now during playback (empty when it stops). */
+  onNotes?: (midis: number[]) => void;
 }) => {
+  const notesRef = useRef(onNotes);
+  notesRef.current = onNotes;
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const api = useRef<alphaTab.AlphaTabApi | null>(null);
@@ -55,13 +61,19 @@ export const SheetView = ({ xml, cursor, selected, onPick, interactive = false, 
     settings.player.enablePlayer = true;
     settings.player.soundFont = `${BASE}soundfont/sonivox.sf2`;
     settings.player.enableCursor = true;
+    settings.player.enableElementHighlighting = true;
     settings.player.enableUserInteraction = interactive;
     settings.player.scrollElement = wrap.current ?? 'html,body';
     const instance = new alphaTab.AlphaTabApi(host.current, settings);
     api.current = instance;
     instance.renderFinished.on(() => setRendered((n) => n + 1));
     instance.playerReady.on(() => emit({ ready: true }));
-    instance.playerStateChanged.on((e) => emit({ playing: e.state === alphaTab.synth.PlayerState.Playing }));
+    instance.playerStateChanged.on((e) => {
+      const playing = e.state === alphaTab.synth.PlayerState.Playing;
+      emit({ playing });
+      if (!playing) notesRef.current?.([]);
+    });
+    instance.activeBeatsChanged.on((e) => notesRef.current?.(e.activeBeats.flatMap((b) => b.notes.filter((n) => !n.isPercussion).map((n) => n.displayValue))));
     instance.error.on((e) => { console.error('Partitura', e); emit({ error: 'Não foi possível desenhar ou tocar a partitura.' }); });
     return () => { instance.destroy(); api.current = null; };
   }, [interactive]);
@@ -104,6 +116,17 @@ export const SheetView = ({ xml, cursor, selected, onPick, interactive = false, 
     setMetronome: (on) => { if (api.current) api.current.metronomeVolume = on ? 1 : 0; emit({ metronome: on }); },
     preview: (at) => { const beat = beatAt(at); if (beat && !beat.isRest && state.current.ready) api.current?.playBeat(beat); },
     print: () => api.current?.print(),
+    seekBar: (delta) => {
+      const a = api.current;
+      const bars = a?.score?.masterBars;
+      if (!a || !bars?.length) return;
+      const now = a.tickPosition;
+      let i = bars.findIndex((b) => b.start + b.calculateDuration() > now);
+      if (i < 0) i = bars.length - 1;
+      // Back from inside a measure goes to its start first, like a media player.
+      const target = delta < 0 && now - bars[i]!.start > 240 ? i : Math.max(0, Math.min(bars.length - 1, i + delta));
+      a.tickPosition = bars[target]!.start;
+    },
   }), []);
 
   const pick = (event: React.MouseEvent) => {

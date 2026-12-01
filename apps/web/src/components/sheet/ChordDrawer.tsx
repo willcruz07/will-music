@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
-import { CHORD_TYPES, ROOTS, SOLFEGE } from '../../lib/chordTheory.ts';
+import { CHORD_TYPES, ROOTS } from '../../lib/chordTheory.ts';
 import { chordPitches } from '../../lib/sheet/chords.ts';
 import { NOTE_NAMES } from '../../lib/sheet/model.ts';
 import { BottomSheet } from '../../ui/BottomSheet.tsx';
@@ -9,7 +9,6 @@ import { Button } from '../../ui/Button.tsx';
 export type PickedChord = { root: string; suffix: string };
 const label = (c: PickedChord) => `${c.root}${c.suffix}`;
 const accidental = (n: string) => n.replace('#', '♯').replace(/b$/u, '♭');
-const solfege = (root: string) => `${SOLFEGE[root[0]!]}${root.length > 1 ? (root[1] === 'b' ? '♭' : '♯') : ''}`;
 
 /**
  * The chord drawer of the score editor: pick a root, see every kind of chord with its notes, choose several in order
@@ -29,7 +28,7 @@ export const ChordDrawer = ({ figureLabel, chordMode, onChordMode, onInsert, onC
           <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Tônica">
             {ROOTS.map((r) => (
               <button key={r} type="button" aria-pressed={root === r} onClick={() => setRoot(r)} className={`min-h-10 min-w-11 rounded-xl border px-2 text-sm font-semibold ${root === r ? 'border-primary bg-primary/15 text-chord' : 'border-border bg-surface hover:bg-muted'}`}>
-                {accidental(r)}<span className="block text-[10px] font-normal text-muted-foreground">{solfege(r)}</span>
+                {accidental(r)}
               </button>
             ))}
           </div>

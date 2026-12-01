@@ -121,7 +121,8 @@ export const DRUM_LABELS: Record<DrumPiece, string> = { kick: 'Bumbo', snare: 'C
 export const DRUM_PIECES: DrumPiece[] = ['kick', 'snare', 'hihatClosed', 'hihatOpen', 'tomHigh', 'tomMid', 'tomFloor', 'crash', 'ride'];
 
 export const SOUND_LABELS: Record<SheetSound, string> = { piano: 'Piano', guitar: 'Violão/guitarra', bass: 'Baixo', melody: 'Melodia (voz, flauta)', drums: 'Bateria' };
-export const NOTE_NAMES: Record<Step, string> = { C: 'Dó', D: 'Ré', E: 'Mi', F: 'Fá', G: 'Sol', A: 'Lá', B: 'Si' };
+// Note names as in chord charts (C, D, E…), never solfège.
+export const NOTE_NAMES: Record<Step, string> = { C: 'C', D: 'D', E: 'E', F: 'F', G: 'G', A: 'A', B: 'B' };
 
 export type NewSheetInput = {
   title: string; author: string; staffType: StaffType; sound: SheetSound; clef?: Clef;

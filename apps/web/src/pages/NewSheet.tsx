@@ -5,15 +5,15 @@ import { useAccount } from '../lib/account.ts';
 import { type Clef, createSheet, type SheetSound, type StaffType } from '../lib/sheet/model.ts';
 import { INSTRUMENT_IDS, INSTRUMENTS, type InstrumentId, writtenFifths } from '../lib/sheet/instruments.ts';
 
-const MAJOR = ['Dó♭', 'Sol♭', 'Ré♭', 'Lá♭', 'Mi♭', 'Si♭', 'Fá', 'Dó', 'Sol', 'Ré', 'Lá', 'Mi', 'Si', 'Fá♯', 'Dó♯'];
+const MAJOR = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const keyName = (fifths: number) => `${MAJOR[fifths + 7]} maior${fifths ? ` (${Math.abs(fifths)}${fifths > 0 ? '♯' : '♭'})` : ''}`;
 import { Button } from '../ui/Button.tsx';
 import { SheetSelect } from '../ui/SheetSelect.tsx';
 
 const KEYS: { fifths: number; label: string }[] = [
-  { fifths: 0, label: 'Dó maior / Lá menor' }, { fifths: 1, label: 'Sol maior / Mi menor (1♯)' }, { fifths: 2, label: 'Ré maior / Si menor (2♯)' },
-  { fifths: 3, label: 'Lá maior / Fá♯ menor (3♯)' }, { fifths: 4, label: 'Mi maior / Dó♯ menor (4♯)' }, { fifths: -1, label: 'Fá maior / Ré menor (1♭)' },
-  { fifths: -2, label: 'Si♭ maior / Sol menor (2♭)' }, { fifths: -3, label: 'Mi♭ maior / Dó menor (3♭)' }, { fifths: -4, label: 'Lá♭ maior / Fá menor (4♭)' },
+  { fifths: 0, label: 'C / Am' }, { fifths: 1, label: 'G / Em (1♯)' }, { fifths: 2, label: 'D / Bm (2♯)' },
+  { fifths: 3, label: 'A / F#m (3♯)' }, { fifths: 4, label: 'E / C#m (4♯)' }, { fifths: -1, label: 'F / Dm (1♭)' },
+  { fifths: -2, label: 'Bb / Gm (2♭)' }, { fifths: -3, label: 'Eb / Cm (3♭)' }, { fifths: -4, label: 'Ab / Fm (4♭)' },
 ];
 const METERS: { beats: number; unit: 2 | 4 | 8; label: string }[] = [
   { beats: 4, unit: 4, label: '4/4' }, { beats: 3, unit: 4, label: '3/4' }, { beats: 2, unit: 4, label: '2/4' }, { beats: 6, unit: 8, label: '6/8' }, { beats: 2, unit: 2, label: '2/2' },
