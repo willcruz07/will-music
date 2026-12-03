@@ -32,7 +32,13 @@ const anySignal = (a: AbortSignal, b: AbortSignal): AbortSignal => {
   return c.signal;
 };
 
-export const runPipeline = async (songId: string, onProgress: (p: PipelineProgress) => void, options: { execution?: ExecutionPreference; persist?: boolean; signal?: AbortSignal; taskSignals?: Partial<Record<'tracks' | 'lyrics', AbortSignal>> } = {}): Promise<void> => {
+export const runPipeline = async (songId: string, onProgress: (p: PipelineProgress) => void, options: {
+  execution?: ExecutionPreference; persist?: boolean; signal?: AbortSignal; taskSignals?: Partial<Record<'tracks' | 'lyrics', AbortSignal>>;
+  /** Steps the musician asked for; the separation always runs first on the computer (instant when the tracks exist). */
+  chords?: boolean; lyrics?: boolean;
+} = {}): Promise<void> => {
+  const wantChords = options.chords ?? true;
+  const wantLyrics = options.lyrics ?? true;
   const song = await db.songs.get(songId);
   const audio = await db.audio.get(songId);
   if (!song || !audio) throw new Error('Música não encontrada.');
@@ -57,14 +63,17 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
     const execution = await resolveAnalysisExecution(options.execution);
     const mobile = isMobileStudio();
     const warnings: string[] = [];
-    const previous = await db.analyses.where('songId').equals(songId).first();
-    let lyrics = lyricsToKeep(previous?.lyrics);
+    // This session's result first (the studio keeps it only in memory), then a saved one.
+    const previous = getPendingAnalysis(songId)?.analysis ?? await db.analyses.where('songId').equals(songId).first();
+    // Chords on their own keep whatever lyrics are already there; a full run only keeps the ones the musician chose.
+    let lyrics = wantLyrics ? lyricsToKeep(previous?.lyrics) : previous?.lyrics;
     let tempo = song.tempo;
     const tracksTask: AnalysisTaskProgress = { id: 'tracks', label: mobile ? 'Usando o áudio original' : 'Separando faixas da música…', status: mobile ? 'skipped' : 'running' };
     // The chords read the original mix on the processor; they do not wait for the tracks (separated on the GPU).
-    const chordsTask: AnalysisTaskProgress = { id: 'chords', label: 'Preparando o áudio dos acordes', status: 'running' };
+    const chordsTask: AnalysisTaskProgress = wantChords ? { id: 'chords', label: 'Preparando o áudio dos acordes', status: 'running' } : { id: 'chords', label: 'Acordes não processados', status: 'skipped' };
     const lyricsTask: AnalysisTaskProgress = { id: 'lyrics', label: lyrics?.lines.length ? 'Letra preservada' : 'Aguardando a voz separada', status: lyrics?.lines.length ? 'skipped' : 'waiting' };
     if (mobile) { lyricsTask.status = lyrics?.lines.length ? 'skipped' : 'waiting'; lyricsTask.label = lyrics?.lines.length ? 'Letra preservada' : 'Aguardando para buscar a letra'; }
+    if (!wantLyrics) { lyricsTask.status = 'skipped'; lyricsTask.label = lyrics?.lines.length ? 'Letra preservada' : 'Letra não processada'; }
     const snapshot = () => [{ ...tracksTask }, { ...chordsTask }, { ...lyricsTask }];
     const publish = () => {
       if (stopped || controller.signal.aborted || assembling) return;
@@ -92,7 +101,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
     let lyricsFailure: unknown;
     let lyricsPromise: Promise<void> | undefined;
     // Desktop: the lyric text from LRCLIB (one request, started now) is placed on the times Whisper hears.
-    const lrclibPromise = !mobile && !lyrics?.lines.length
+    const lrclibPromise = wantLyrics && !mobile && !lyrics?.lines.length
       ? findSongLyrics(song.title, song.artist, song.durationSec || durationSec).catch((error: unknown) => { console.warn('Busca da letra no LRCLIB falhou', error); return null; })
       : Promise.resolve(null);
     const launchLyrics = () => {
@@ -129,7 +138,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
     };
     const lyricsSignal = options.taskSignals?.lyrics;
     if (lyricsSignal?.aborted) onLyricsCancelled(); else lyricsSignal?.addEventListener('abort', onLyricsCancelled, { once: true });
-    warm = !mobile && !lyrics?.lines.length && execution === 'parallel' && !lyricsSignal?.aborted ? warmWhisper() : null;
+    warm = wantLyrics && !mobile && !lyrics?.lines.length && execution === 'parallel' && !lyricsSignal?.aborted ? warmWhisper() : null;
     warm?.listen((msg) => {
       if (lyricsTask.status !== 'waiting') return;
       if (msg.type === 'warmed') lyricsTask.label = msg.ok ? 'Modelo da letra pronto, aguardando a voz separada' : 'Aguardando a voz separada';
@@ -137,20 +146,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
       else return;
       publish();
     });
-    const chordsStarted = performance.now();
-    const chordPromise = analyzeInWorker(channels, (e) => {
-      chordsTask.label = e.stage === 'models' ? 'Carregando modelos de acordes (' + mb(e.done) + ' de ' + mb(e.total) + ' MB)' : e.stage === 'key' ? 'Identificando o tom…' : 'Analisando acordes… (bloco ' + Math.min(e.total, e.done + 1) + ' de ' + e.total + ')';
-      chordsTask.detail = e.detail;
-      chordsTask.fraction = e.total ? e.done / e.total : undefined;
-      publish();
-    }, controller.signal);
-    const chordsDone = chordPromise.then((r) => {
-      chordsMs = performance.now() - chordsStarted;
-      chordsTask.status = 'done'; chordsTask.label = 'Tom e acordes prontos'; chordsTask.fraction = 1; chordsTask.detail = undefined;
-      publish();
-      return r;
-    });
-    const separation = mobile ? Promise.resolve() : (async () => {
+    const runSeparation = async () => {
       try {
         const report = createSeparationReporter();
         const prepared = await prepareAnalysisStems(songId, p => {
@@ -177,10 +173,32 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
       tracksTask.detail = undefined;
       tracksTask.fraction = undefined;
       publish();
-    })();
+    };
+    // Only the tracks were asked for (the studio opening): separate and stop, nothing else is built.
+    if (!wantChords && !wantLyrics) {
+      if (!mobile) await runSeparation();
+      controller.signal.throwIfAborted();
+      // Nothing else is saved on this path: show why the tracks did not come (no WebGPU, the GPU stopped…).
+      if (warnings.length) throw new Error(warnings.join(' '));
+      return;
+    }
+    const chordsStarted = performance.now();
+    const chordPromise = analyzeInWorker(channels, (e) => {
+      chordsTask.label = e.stage === 'models' ? 'Carregando modelos de acordes (' + mb(e.done) + ' de ' + mb(e.total) + ' MB)' : e.stage === 'key' ? 'Identificando o tom…' : 'Analisando acordes… (bloco ' + Math.min(e.total, e.done + 1) + ' de ' + e.total + ')';
+      chordsTask.detail = e.detail;
+      chordsTask.fraction = e.total ? e.done / e.total : undefined;
+      publish();
+    }, controller.signal);
+    const chordsDone = chordPromise.then((r) => {
+      chordsMs = performance.now() - chordsStarted;
+      chordsTask.status = 'done'; chordsTask.label = 'Tom e acordes prontos'; chordsTask.fraction = 1; chordsTask.detail = undefined;
+      publish();
+      return r;
+    });
+    const separation = mobile ? Promise.resolve() : runSeparation();
     // Whisper listens to the separated voice: it starts when the tracks are ready (and, on "sequential", after the chords).
     const lyricsStart = separation.then(async () => {
-      if (mobile || lyrics?.lines.length) return;
+      if (!wantLyrics || mobile || lyrics?.lines.length) return;
       if (execution === 'sequential') await chordsDone.catch(() => undefined);
       controller.signal.throwIfAborted();
       if (stepCancelled('lyrics')) return;
@@ -189,7 +207,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
     // Awaited below; a failure here must not surface as an unhandled rejection while the chords still run.
     lyricsStart.catch(() => undefined);
     // On phones no model transcribes (it does not fit in memory): the lyrics come from LRCLIB, a single request.
-    if (mobile && !lyrics?.lines.length && !stepCancelled('lyrics')) {
+    if (wantLyrics && mobile && !lyrics?.lines.length && !stepCancelled('lyrics')) {
       const taskStarted = performance.now();
       lyricsTask.status = 'running'; lyricsTask.label = 'Buscando a letra…'; publish();
       lyricsPromise = findSongLyrics(song.title, song.artist, song.durationSec || durationSec)
@@ -212,8 +230,8 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
       assembling = true;
       onProgress({ label: 'Montando sua música…', tasks: snapshot() });
       // A user may have corrected lyrics in another view while the models were running.
-      const latest = await db.analyses.where('songId').equals(songId).first();
-      lyrics = lyricsToKeep(latest?.lyrics) ?? lyrics;
+      const latest = getPendingAnalysis(songId)?.analysis ?? await db.analyses.where('songId').equals(songId).first();
+      lyrics = (wantLyrics ? lyricsToKeep(latest?.lyrics) : latest?.lyrics) ?? lyrics;
       const lines = lyrics?.lines ?? [];
 
       const stamp = now();

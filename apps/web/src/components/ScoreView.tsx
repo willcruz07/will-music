@@ -7,6 +7,7 @@ type OsmdCursor = {
   next: () => void;
   reset: () => void;
   cursorElement?: HTMLElement;
+  GNotesUnderCursor?: () => object[];
   Iterator: { EndReached: boolean; currentTimeStamp: { RealValue: number } };
 };
 type Sheet = { load: (xml: string) => Promise<unknown>; render: () => void; clear: () => void; cursor?: OsmdCursor };
@@ -30,6 +31,14 @@ const makeCursor = (cursor: OsmdCursor, host: HTMLElement): ScoreCursor => {
   const steps = readSteps(cursor);
   let at = 0;
   let shown = false;
+  // The notes sounding now glow (their SVG groups get a class), on top of the cursor bar.
+  let lit: Element[] = [];
+  const light = () => {
+    lit.forEach((el) => el.classList.remove('score-note-playing'));
+    // The SVG backend's notes (VexFlowGraphicalNote) expose their drawn group.
+    lit = (cursor.GNotesUnderCursor?.() ?? []).flatMap((note) => (note as { getSVGGElement?: () => SVGGElement | undefined }).getSVGGElement?.() ?? []);
+    lit.forEach((el) => el.classList.add('score-note-playing'));
+  };
   return {
     steps,
     moveTo(index) {
@@ -46,6 +55,7 @@ const makeCursor = (cursor: OsmdCursor, host: HTMLElement): ScoreCursor => {
         cursor.next();
         at++;
       }
+      light();
       // Keep the cursor in view inside the scrolling page (and the sheet's own horizontal scroll).
       const el = cursor.cursorElement;
       if (!el) return;
@@ -56,6 +66,8 @@ const makeCursor = (cursor: OsmdCursor, host: HTMLElement): ScoreCursor => {
       if (sheet && (box.left < sheet.getBoundingClientRect().left || box.right > sheet.getBoundingClientRect().right)) el.scrollIntoView?.({ inline: 'center', block: 'nearest' });
     },
     hide() {
+      lit.forEach((el) => el.classList.remove('score-note-playing'));
+      lit = [];
       cursor.hide();
       shown = false;
     },

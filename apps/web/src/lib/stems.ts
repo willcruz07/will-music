@@ -1,18 +1,18 @@
 import { isIOS } from './ios.ts';
-import { isMobileStudio, mobileLiteSeparationEnabled, MOBILE_TRACKS_NOTICE } from './studioDevice.ts';
+import { isMobileStudio } from './studioDevice.ts';
 import { MODELS, type ModelId, SEPARATION_GEOMETRY, STEM_MODES, type StemMode, modelVersion, toStereoPlanar } from '@will-music/engine';
 import type { SeparationResponse, SeparationTracks } from '../worker/separationProtocol.ts';
 import { type StemName, type StemsRecord, db, now } from './db.ts';
 import { listCachedModels } from './models.ts';
 import { type StorageApi, ensureRoom, formatBytes, isQuotaError, requestPersistence, storageStatus, explainQuota } from './storage.ts';
 
-export const NO_WEBGPU = 'A separação de faixas precisa de um navegador com WebGPU (Chrome ou Edge atualizados).';
+export const NO_WEBGPU = 'O Chrome não liberou a placa de vídeo (WebGPU) agora. Recarregue a página; se continuar, feche e abra o navegador e confira se a aceleração por hardware está ligada nas configurações. Navegadores sem WebGPU (como o Safari antigo) não separam faixas.';
 
 export type SeparationProgress = { stage: 'models' | 'separate'; done: number; total: number };
 
 /** What each separation type gives, what it downloads the first time, and roughly how long it takes. */
-/** The 4/6-track model (285 MB) usually runs out of memory in Safari on iPhone and iPad: warn before separating. */
-export const heavyOnThisDevice = (mode: StemMode): boolean => isIOS() && MODE_INFO[mode].models.includes('demucs6s');
+/** The 6-track model (285 MB) often runs out of memory on phones and tablets: warn before separating. */
+export const heavyOnThisDevice = (mode: StemMode): boolean => (isIOS() || isMobileStudio()) && MODE_INFO[mode].models.includes('demucs6s');
 
 export const MODE_INFO: Record<StemMode, { label: string; description: string; models: ModelId[]; downloadBytes: number; effort: string }> = (() => {
   const bytes = (ids: ModelId[]) => ids.reduce((sum, id) => sum + MODELS[id].bytes, 0);
@@ -24,15 +24,16 @@ export const MODE_INFO: Record<StemMode, { label: string; description: string; m
       // Phones: the light SCNet model on the processor (WebGPU and the 285 MB model do not fit there).
       ? { label: '4 faixas (modo leve)', description: 'Voz, bateria, baixo e outros, com um modelo reduzido para o celular. Para 6 faixas e melhor desempenho, use um computador.', models: ['scnetTran'], downloadBytes: bytes(['scnetTran']), effort: 'vários minutos (no celular é mais lento)' }
       : { label: '4 faixas', description: 'Voz, bateria, baixo e outros. Para tocar junto tirando o seu instrumento.', models: demucs, downloadBytes: bytes(demucs), effort: 'vários minutos' },
-    six: { label: '6 faixas', description: 'Voz, bateria, baixo, violão/guitarra, piano e outros. Para estudar cada instrumento.', models: demucs, downloadBytes: bytes(demucs), effort: 'vários minutos' },
+    six: { label: '6 faixas', description: 'Voz, bateria, baixo, violão/guitarra, piano e outros. Para estudar cada instrumento.', models: demucs, downloadBytes: bytes(demucs), effort: isMobileStudio() ? 'vários minutos, se o aparelho aguentar (precisa de WebGPU)' : 'vários minutos' },
     full: { label: 'Completa', description: 'As 6 faixas com a voz dividida em principal e apoio (7 faixas). O máximo de controle.', models: [...demucs, ...kara2], downloadBytes: bytes([...demucs, ...kara2]), effort: 'o dobro do tempo' },
   };
 })();
 
 // The study player uses six tracks. Vocal-specific modes remain available to the vocal division features.
-export const availableModes = (): StemMode[] => (isMobileStudio() ? (mobileLiteSeparationEnabled() ? ['four'] : []) : ['six']);
-/** Phones separate with the light SCNet model on the processor (WASM), never with WebGPU. */
-const usesLightModel = (mode: StemMode): boolean => isMobileStudio() && mode === 'four' && mobileLiteSeparationEnabled();
+// Phones and tablets may try both: the light 4 tracks, or the full 6 where the browser gives WebGPU.
+export const availableModes = (): StemMode[] => (isMobileStudio() ? ['four', 'six'] : ['six']);
+/** Phones' 4 tracks use the light SCNet model (on the GPU when the browser allows, else the processor). */
+const usesLightModel = (mode: StemMode): boolean => isMobileStudio() && mode === 'four';
 
 export const decodeForSeparation = async (blob: Blob): Promise<{ planar: Float32Array; samples: number }> => {
   const context = new OfflineAudioContext(2, 1, SEPARATION_GEOMETRY.sampleRate);
@@ -81,12 +82,15 @@ const step = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
   }
 };
 
-type GpuLike = { requestAdapter?: () => Promise<unknown> };
+type GpuLike = { requestAdapter?: (options?: { powerPreference?: 'high-performance' }) => Promise<unknown> };
 
-/** A GPU object is not enough: blocklisted GPUs return no adapter. */
+/**
+ * A GPU object is not enough: blocklisted GPUs return no adapter, and Chrome also refuses one for a while after the
+ * GPU was lost (a heavy separation can do that). Asks the same way the separation worker does, with a fallback.
+ */
 export const hasUsableWebGpu = async (gpu: GpuLike | undefined): Promise<boolean> => {
   try {
-    return !!(await gpu?.requestAdapter?.());
+    return !!((await gpu?.requestAdapter?.({ powerPreference: 'high-performance' })) ?? (await gpu?.requestAdapter?.()));
   } catch {
     return false;
   }
@@ -106,7 +110,6 @@ type Deps = {
 /** Separates and stores MP3 tracks; a quota refusal returns the completed tracks for session-only playback. */
 export const separateSong = async (songId: string, onProgress: (p: SeparationProgress) => void, deps: Deps = {}): Promise<{ record: StemsRecord; persisted: boolean }> => {
   const mode = deps.mode ?? (isMobileStudio() ? 'four' : 'six');
-  if (isMobileStudio() && !usesLightModel(mode)) throw new Error(MOBILE_TRACKS_NOTICE);
   if (!usesLightModel(mode)) {
     const gpu = 'gpu' in deps ? deps.gpu : (navigator as Navigator & { gpu?: GpuLike }).gpu;
     if (!(await hasUsableWebGpu(gpu))) throw new Error(NO_WEBGPU);

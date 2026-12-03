@@ -43,14 +43,20 @@ const LIMITS = [
 const FEATURES: GPUFeatureName[] = ['float32-blendable', 'float32-filterable', 'shader-f16', 'subgroups', 'timestamp-query'];
 
 const createDevice = async (needsKara2: boolean): Promise<GPUDevice> => {
-  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) throw new Error('A separação de faixas precisa de um navegador com WebGPU (Chrome ou Edge atualizados).');
+  // Some laptops give no high-performance adapter but do give the default one.
+  const adapter = (await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })) ?? (await navigator.gpu?.requestAdapter());
+  if (!adapter) throw new Error('O Chrome não liberou a placa de vídeo (WebGPU) agora. Recarregue a página; se continuar, feche e abra o navegador e confira se a aceleração por hardware está ligada nas configurações. Navegadores sem WebGPU (como o Safari antigo) não separam faixas.');
   if (needsKara2 && adapter.limits.maxStorageBuffersPerShaderStage < REQUIRED_STORAGE_BUFFERS) {
     throw new Error('A placa de vídeo deste aparelho não suporta a separação de voz. Tente a separação em 4 ou 6 faixas.');
   }
   const requiredLimits: Record<string, number> = {};
   for (const limit of LIMITS) requiredLimits[limit] = adapter.limits[limit];
-  return adapter.requestDevice({ requiredFeatures: FEATURES.filter((f) => adapter.features.has(f)), requiredLimits });
+  const device = await adapter.requestDevice({ requiredFeatures: FEATURES.filter((f) => adapter.features.has(f)), requiredLimits });
+  // Out of video memory or a driver reset: say so instead of hanging or failing with an engine error.
+  void device.lost.then((info) => {
+    if (info.reason !== 'destroyed') post({ type: 'error', message: `A placa de vídeo parou no meio da separação (${info.message || 'dispositivo perdido'}). Feche outras abas pesadas, recarregue a página e tente de novo.` });
+  });
+  return device;
 };
 
 // Musetric normalizes the mix to a 0.9 peak before kara2 (the model card validates at that level).

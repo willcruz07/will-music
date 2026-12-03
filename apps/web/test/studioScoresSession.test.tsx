@@ -15,10 +15,14 @@ it('never reuses vocal cache from a previous stem set when generating after a tr
   vi.mocked(generateStudioScore).mockResolvedValue({ songId: song.id, notes, vocalNotes: notes, bpm: 120, source: 'lead', model: '', createdAt: '' });
   const view = (active: boolean, tracks: StemsRecord['tracks']) => <MemoryRouter><StudioScores song={song} tracks={tracks} active={active} waiting={false} /></MemoryRouter>;
   const { rerender } = render(view(true, oldTracks));
+  // Nothing runs on its own: the score is processed only on request.
+  expect(generateStudioScore).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /Processar partitura/ }));
   await screen.findByRole('button', { name: /Salvar partituras \(1\)/ });
   rerender(view(false, oldTracks));
   fireEvent.click(screen.getByRole('tab', { name: 'Coral (SATB)' }));
   rerender(view(true, newTracks));
+  fireEvent.click(screen.getByRole('button', { name: /Processar partitura/ }));
   await waitFor(() => expect(generateStudioScore).toHaveBeenCalledTimes(2));
   expect(vi.mocked(generateStudioScore).mock.calls[1]![3]).toBeUndefined();
 });

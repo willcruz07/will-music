@@ -5,8 +5,10 @@ import { decodeMono, runWorker, safeBpm, SCORE_TYPES, type ScoreProgress, type S
 export type StudioScore = ScoreRecord & { vocalNotes?: NoteEvent[] };
 type Deps = { decode?: typeof decodeMono; run?: typeof runWorker };
 const abortIfNeeded = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError'); };
+/** The separated track each score is written from. */
+export const SCORE_TRACKS: Record<ScoreType, string[]> = { melody: ['lead', 'vocals'], choir: ['lead', 'vocals'], drums: ['drums'], bass: ['bass'], guitar: ['guitar'], keys: ['piano'], other: ['other'] };
 export const studioScoreReady = (score: StudioScore | undefined, type: ScoreType): boolean =>
-  !!score && (type === 'guitar' ? !!score.guitar?.notes.length : type === 'melody' ? !!score.notes.length : type === 'keys' ? !!score.piano?.notes.length : type === 'drums' ? !!score.drums?.hits.length : !!score.choir);
+  !!score && (type === 'bass' || type === 'other' ? !!score[type]?.notes.length : type === 'guitar' ? !!score.guitar?.notes.length : type === 'melody' ? !!score.notes.length : type === 'keys' ? !!score.piano?.notes.length : type === 'drums' ? !!score.drums?.hits.length : !!score.choir);
 
 /** Inputs are supplied by the session. No IndexedDB reads or writes during generation. */
 export const generateStudioScore = async (
@@ -14,10 +16,7 @@ export const generateStudioScore = async (
   onProgress: (p: ScoreProgress) => void, signal?: AbortSignal, deps: Deps = {},
 ): Promise<StudioScore> => {
   abortIfNeeded(signal);
-  const pick = type === 'drums' ? tracks.find(t => t.name === 'drums')
-    : type === 'keys' ? tracks.find(t => t.name === 'piano')
-      : type === 'guitar' ? tracks.find(t => t.name === 'guitar')
-        : tracks.find(t => t.name === 'lead') ?? tracks.find(t => t.name === 'vocals');
+  const pick = SCORE_TRACKS[type].map(name => tracks.find(t => t.name === name)).find(Boolean);
   if (!pick) throw new Error('A faixa necessária não está disponível. Termine a separação em Tracks antes de gerar esta partitura.');
   const base: StudioScore = { songId: song.id, notes: [], source: 'lead', model: '', bpm: 120, createdAt: now(), ...previous };
   onProgress({ stage: 'decode', done: 0, total: 1 });
@@ -36,7 +35,8 @@ export const generateStudioScore = async (
   if (!notes) {
     const pcm = await decode(pick.blob, BASIC_PITCH.SAMPLE_RATE);
     abortIfNeeded(signal);
-    const result = await (deps.run ?? runWorker)(pcm, type !== 'guitar', onProgress, signal);
+    // Every note for the voice (choir) and the piano; one line for guitar, bass and the rest of the band.
+    const result = await (deps.run ?? runWorker)(pcm, type !== 'guitar' && type !== 'bass' && type !== 'other', onProgress, signal);
     notes = result.notes; model = result.model;
   }
   abortIfNeeded(signal);
@@ -49,9 +49,14 @@ export const generateStudioScore = async (
     return { ...result, vocalNotes: notes, choir: { voices: splitVoices(sung), source: pick.name } };
   }
   if (type === 'guitar') return { ...result, guitar: { notes, source: pick.name } };
+  if (type === 'bass') {
+    const low = notes.filter(n => n.pitch <= 67);
+    if (!low.length) throw new Error('Nenhuma nota clara de baixo foi encontrada.');
+    return { ...result, bass: { notes: low, source: pick.name } };
+  }
   const keys = notes.filter(n => n.pitch >= 33 && n.pitch <= 96);
   if (!keys.length) throw new Error('Nenhuma nota de teclado clara foi encontrada.');
-  return { ...result, piano: { notes: keys, source: pick.name } };
+  return type === 'other' ? { ...result, other: { notes: keys, source: pick.name } } : { ...result, piano: { notes: keys, source: pick.name } };
 };
 
 /** Save all supplied ready parts as one independent library entry, without source audio or raw vocal cache. */
@@ -65,7 +70,7 @@ export const saveStudioScores = async (song: Song, score: StudioScore, documents
   const snapshot: ScoreRecord = { songId: saved.id, notes: documents.melody ? score.notes : [],
     source: score.source, bpm: score.bpm, model: score.model, createdAt: stamp, savedType: type, documents: { ...documents }, documentGrids: grids,
     ...(documents.guitar ? { guitar: score.guitar } : {}), ...(documents.keys ? { piano: score.piano } : {}),
-    ...(documents.drums ? { drums: score.drums } : {}), ...(documents.choir ? { choir: score.choir } : {}),
+    ...(documents.drums ? { drums: score.drums } : {}), ...(documents.bass ? { bass: score.bass } : {}), ...(documents.other ? { other: score.other } : {}), ...(documents.choir ? { choir: score.choir } : {}),
   };
   await db.transaction('rw', db.songs, db.scores, async () => { await db.songs.add(saved); await db.scores.add(snapshot); });
   return saved;

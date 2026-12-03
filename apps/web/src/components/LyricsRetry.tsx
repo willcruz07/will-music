@@ -1,4 +1,5 @@
 import { RotateCcw, X } from 'lucide-react';
+import { ProcessCard } from './ProcessCard.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { LyricsRetryStatus } from '../lib/lyricsRetry.ts';
 import { isMobileStudio } from '../lib/studioDevice.ts';
@@ -6,7 +7,7 @@ import { Button } from '../ui/Button.tsx';
 import { ProgressBar } from './AnalysisProgress.tsx';
 
 /** "Carregar a letra novamente" inside the lyrics tab, with its own progress and cancel. */
-export const LyricsRetry = ({ songId, reason, onLoaded }: { songId: string; reason: string; onLoaded: () => Promise<unknown> | void }) => {
+export const LyricsRetry = ({ songId, reason, action, ready = true, onLoaded }: { songId: string; reason: string; /** First run ("Processar letra"): the studio's process card. */ action?: string; ready?: boolean; onLoaded: () => Promise<unknown> | void }) => {
   const [status, setStatus] = useState<LyricsRetryStatus | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -28,6 +29,7 @@ export const LyricsRetry = ({ songId, reason, onLoaded }: { songId: string; reas
       .finally(() => { if (controller.current === c) { controller.current = null; setStatus(null); } });
   };
   const cancel = () => { controller.current?.abort(); controller.current = null; setStatus(null); setMessage('Carregamento da letra cancelado.'); };
+  if (action && !busy) return <ProcessCard className="mt-5" title="Letra" text={reason} action={action} ready={ready} onClick={start} note={message} />;
   return (
     <div className="progress-fade mt-5 rounded-xl border border-border bg-surface p-4" role="status" aria-live="polite">
       {busy ? <>

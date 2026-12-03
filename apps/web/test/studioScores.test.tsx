@@ -49,7 +49,7 @@ it('saves an independent score that survives deletion of its source, without aud
   expect(buildScoreXml('melody', saved, undefined, snapshot)).toBe(xml);
   expect(scoreGrid('melody', undefined, snapshot)).toEqual(grid);
   render(<MemoryRouter initialEntries={['/?aba=partituras']}><Library /></MemoryRouter>);
-  expect(await screen.findByRole('link', { name: /Origem — Melodia/ })).toHaveAttribute('href', `/musica/${saved.id}/partitura`);
+  expect(await screen.findByRole('link', { name: /Origem — Voz/ })).toHaveAttribute('href', `/musica/${saved.id}/partitura`);
 });
 
 it('rejects cancelled jobs before creating a worker', async () => {

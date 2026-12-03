@@ -14,6 +14,7 @@ import { setChordProMeta } from '../lib/chordProEdit.ts';
 import { type Analysis, type Chart, type Song as SongRecord, db, updateSong } from '../lib/db.ts';
 import { cancelAnalysis, cancelAnalysisTask, isCancelled, isRunning, startAnalysis, subscribeAnalysis } from '../lib/jobs.ts';
 import { type PipelineProgress, runPipeline } from '../lib/pipeline.ts';
+import { isMobileStudio } from '../lib/studioDevice.ts';
 import { prefersFlats, transposeChord, transposeKey } from '../lib/transpose.ts';
 import { toDisplayLabel } from '@will-music/engine';
 import { ChordDiagram } from '../components/ChordDiagram.tsx';
@@ -98,11 +99,12 @@ export const Song = () => {
     [id, load],
   );
 
-  const analyze = useCallback(() => {
+  // Opening the studio only separates the tracks; chords and lyrics run when the musician taps Processar.
+  const analyze = useCallback((steps: { chords?: boolean; lyrics?: boolean } = { chords: false, lyrics: false }) => {
     setRuntimeError(null);
     setProgress({ label: 'Preparando o áudio' });
     setCancelled(false);
-    startAnalysis(id, (onProgress, signal, taskSignals) => runPipeline(id, onProgress, { persist: false, signal, taskSignals })).catch((error: unknown) => {
+    startAnalysis(id, (onProgress, signal, taskSignals) => runPipeline(id, onProgress, { persist: false, signal, taskSignals, ...steps })).catch((error: unknown) => {
       if (isCancelled(error)) { setCancelled(true); return; }
       setRuntimeError(error instanceof Error ? error.message : 'A análise falhou.');
     });
@@ -125,7 +127,7 @@ export const Song = () => {
         setAudioUrl(url);
       }
       if (isRunning(id)) unsubscribe = follow();
-      else if (s && audio && !getPendingAnalysis(id)) unsubscribe = analyze();
+      else if (s && audio && !getPendingAnalysis(id) && !isMobileStudio()) unsubscribe = analyze();
     })();
     return () => {
       cancelled = true;
@@ -212,7 +214,7 @@ export const Song = () => {
       tools={<Button variant="ghost" onClick={() => setStudioOptions(true)}><Info className="size-4" /> Dados da música</Button>}
       activeLine={activeLine} currentIndex={currentIndex} shownKey={shownKey} playing={isPlaying} autoScroll={autoScroll && scroll.mode === 'follow'}
       onSeek={time => player.current?.playFrom(time)} getTime={() => player.current?.currentTime() ?? 0} onChord={setStudioChord}
-      onRetry={() => { if (!scoreBusy) void analyze(); }} onCancel={() => cancelAnalysis(id)} onCancelTask={(task) => cancelAnalysisTask(id, task)} onReload={load} cancelled={cancelled} error={runtimeError ?? (song.analysisStatus === 'error' ? song.analysisError : null)}
+      onRetry={() => { if (!scoreBusy) void analyze(); }} onProcessChords={() => { if (!scoreBusy) void analyze({ chords: true, lyrics: false }); }} onCancel={() => cancelAnalysis(id)} onCancelTask={(task) => cancelAnalysisTask(id, task)} onReload={load} cancelled={cancelled} error={runtimeError ?? (song.analysisStatus === 'error' ? song.analysisError : null)}
       onEdit={async chordPro => {
         if (!chart) return;
         await saveChart({ chordPro, origin: 'edited', lineTimes: remapLineTimes(chart.chordPro, chordPro, chart.lineTimes ?? lineStarts.current) });
@@ -231,7 +233,7 @@ export const Song = () => {
         autoScroll={autoScroll} onAutoScrollChange={setAutoScroll} scrollMode={scroll.mode} onScrollModeChange={mode => setScroll({ mode })} scrollSpeed={scroll.speed} onScrollSpeedChange={speed => setScroll({ speed })} onTransport={t => setIsPlaying(t.playing)} />}
     />
     {studioOptions && <BottomSheet title="Dados da música" onClose={() => setStudioOptions(false)}>{() => <div className="space-y-4 overflow-auto px-4 pb-5">
-      <Button variant="outline" disabled={!!progress || !!stems.progress || unsaved || scoreBusy} onClick={() => { setStudioOptions(false); void analyze(); }}><RefreshCw className="size-4" /> Analisar de novo</Button>
+      <Button variant="outline" disabled={!!progress || !!stems.progress || unsaved || scoreBusy} onClick={() => { setStudioOptions(false); void analyze({ chords: true, lyrics: false }); }}><RefreshCw className="size-4" /> Analisar de novo</Button>
       {!progress && <SongInfoForm basic song={song} onSave={info => void (async () => { try { await updateSong(id, info); const pending = getPendingAnalysis(id); if (pending) pending.song = { ...pending.song, ...info }; if (chart) await saveChart({ chordPro: setChordProMeta(chart.chordPro, { title: info.title, artist: info.artist }) }); await load(); setStudioOptions(false); } catch (e) { setResultSaveError(String(e)); } })()} />}
       {resultSaveError && <p className="text-sm text-danger" role="alert">{resultSaveError}</p>}
     </div>}</BottomSheet>}

@@ -15,6 +15,7 @@ import { ChartView } from './ChartView.tsx';
 import { LyricsSkeleton, ProgressBar } from './AnalysisProgress.tsx';
 import { ACTIVITY_WORD, StudioTabIcon, type TabActivity } from './StudioTabIcon.tsx';
 import { LyricsRetry } from './LyricsRetry.tsx';
+import { ProcessCard } from './ProcessCard.tsx';
 import { ChordVariations } from './ChordVariations.tsx';
 import { StemsPanel } from './player/StemsPanel.tsx';
 import { StudioMixer } from './StudioMixer.tsx';
@@ -32,7 +33,7 @@ type Props = {
   shownKey?: string; autoScroll: boolean; playing?: boolean; recovery: ReactNode; error?: string | null;
   onSeek: (time: number) => void; onChord: (chord: string) => void;
   getTime: () => number;
-  onEdit: (chordPro: string) => Promise<void>; onRetry: () => void; onCancel?: () => void; cancelled?: boolean;
+  onEdit: (chordPro: string) => Promise<void>; onRetry: () => void; /** Runs the chord step (after the tracks). */ onProcessChords?: () => void; onCancel?: () => void; cancelled?: boolean;
   /** Stops only the separation or the lyrics; the analysis goes on. */ onCancelTask?: (task: 'tracks' | 'lyrics') => void;
   /** Reloads the result after the lyrics are loaded again from their tab. */ onReload?: () => Promise<unknown> | void;
   tools?: ReactNode;
@@ -76,7 +77,10 @@ export const Studio = (props: Props) => {
   const lyricsTask = progress?.tasks?.find(t => t.id === 'lyrics');
   const chordTask = progress?.tasks?.find(t => t.id === 'chords');
   const lyricsLoading = !mobile && !!progress && lyricsTask?.status !== 'done' && lyricsTask?.status !== 'skipped' && lyricsTask?.status !== 'error';
-  const chordsLoading = !!progress && chordTask?.status !== 'done';
+  const chordsLoading = !!progress && (chordTask?.status === 'running' || chordTask?.status === 'waiting');
+  // Chords and lyrics wait while the tracks are being separated; with no tracks (no WebGPU, failed or cancelled)
+  // they run on the original audio.
+  const tracksReady = !tracksLoading && !stems.progress;
   const cancelledHere = !!props.cancelled && !progress && !analysis;
   // Tab icons: live state during the analysis (or a manual separation), then a check for a few seconds once it ends.
   const liveActivity = (id: (typeof TABS)[number]['id']): TabActivity => {
@@ -154,15 +158,18 @@ export const Studio = (props: Props) => {
       <section id="studio-lyrics" role="tabpanel" aria-labelledby="studio-tab-lyrics" hidden={tab !== 'lyrics'}>
         {mobile && <MobileNotice text={MOBILE_LYRICS_NOTICE} />}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Letra e cifra</h2><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!chart || !!progress} onClick={startEdit}><Pencil className="size-4" /> Editar letra e cifra</Button><Button disabled={!chart || !!progress || busy} onClick={() => void saveCurrent()}><Save className="size-4" />{busy ? 'Salvando…' : 'Salvar cifra'}</Button><PrintChartButton content={printable} title={song.title} artist={song.artist} disabled={!chart || !!progress} /></div></div>
-        {lyricsLoading ? <Loading label={lyricsTask?.label ?? 'Preparando a letra…'} fraction={lyricsTask?.fraction} onCancel={props.onCancelTask && lyricsTask ? () => props.onCancelTask!('lyrics') : undefined} /> : chart ? <div ref={printable}><ChartView chordPro={chart.chordPro} transpose={chart.transpose} fontSize={chart.fontSize} preferFlats={false} spellKey={props.shownKey} activeLineIndex={props.playing ? props.activeLine : -1} highlight="marker" autoScroll={props.autoScroll && !!props.playing && tab === 'lyrics'} onChordTap={chord => props.onChord(chord)} /><ChartChordShapes chart={{ ...chart, chordShapes: shapeChoices, chordInstrument: galleryInstrument }} spellKey={props.shownKey} onChange={(choices, instrument) => { setShapeChoices(choices); if (instrument) setGalleryInstrument(instrument); }} /></div> : cancelledHere ? <CancelledSection what="A análise foi cancelada antes de montar a letra e a cifra." onRetry={props.onRetry} disabled={!!stems.progress} /> : <p className="text-muted-foreground">A letra e os acordes aparecerão aqui após a análise.</p>}
-        {!progress && analysis && !analysis.lyrics?.lines.length && <LyricsRetry songId={song.id} reason="Esta cifra ainda está sem letra: a etapa foi cancelada ou não encontrou o texto." onLoaded={() => props.onReload?.()} />}
+        <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">Para editar, salve a cifra: ela vai para a sua biblioteca de Cifras, onde você edita e guarda quando quiser.</p>
+        {lyricsLoading ? <Loading label={lyricsTask?.label ?? 'Preparando a letra…'} fraction={lyricsTask?.fraction} onCancel={props.onCancelTask && lyricsTask ? () => props.onCancelTask!('lyrics') : undefined} /> : chart ? <div ref={printable}><ChartView chordPro={chart.chordPro} transpose={chart.transpose} fontSize={chart.fontSize} preferFlats={false} spellKey={props.shownKey} activeLineIndex={props.playing ? props.activeLine : -1} highlight="marker" autoScroll={props.autoScroll && !!props.playing && tab === 'lyrics'} onChordTap={chord => props.onChord(chord)} /><ChartChordShapes chart={{ ...chart, chordShapes: shapeChoices, chordInstrument: galleryInstrument }} spellKey={props.shownKey} onChange={(choices, instrument) => { setShapeChoices(choices); if (instrument) setGalleryInstrument(instrument); }} /></div> : cancelledHere ? <CancelledSection what="A análise foi cancelada antes de montar a letra e a cifra." onRetry={props.onRetry} disabled={!!stems.progress} /> : null}
+        {!progress && !analysis?.lyrics?.lines.length && <LyricsRetry songId={song.id} action="Processar letra" ready={tracksReady} reason="Busca a letra e sincroniza cada linha com a voz separada." onLoaded={() => props.onReload?.()} />}
       </section>
       <section id="studio-chords" role="tabpanel" aria-labelledby="studio-tab-chords" hidden={tab !== 'chords'}>
         {mobile && <MobileNotice text={`Neste aparelho, a análise identifica tom e acordes no áudio original e busca a letra no LRCLIB. ${MOBILE_MODELS_NOTICE}`} />}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Harmonia da música</h2><span className="text-xs text-muted-foreground">Sequência por tempo</span></div>
+        <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">Para editar, salve a cifra: ela vai para a sua biblioteca de Cifras, onde você edita e guarda quando quiser. Use “Salvar cifra” na aba Letras.</p>
         {chordsLoading ? <div role="status"><p className="text-sm text-muted-foreground">{chordTask?.label ?? 'Identificando tom e acordes…'}</p><ProgressBar fraction={chordTask?.fraction} />{props.onCancel && <SectionCancel label="Cancelar análise" hint="A cifra depende dos acordes: cancelar aqui para a análise inteira." onClick={props.onCancel} />}<ChordsSkeleton /></div> : cancelledHere ? <CancelledSection what="A análise foi cancelada antes de identificar os acordes." onRetry={props.onRetry} disabled={!!stems.progress} /> : <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{chords.map((c, i) => <button key={`${c.start}-${i}`} type="button" aria-current={i === props.currentIndex ? 'true' : undefined} onClick={() => props.onSeek(c.start)} className={`rounded-xl border p-4 text-left transition-colors ${i === props.currentIndex ? 'border-primary bg-primary/15' : 'border-border bg-surface/60 hover:border-primary/50'}`}><span className="block text-xs tabular-nums text-muted-foreground">{clock(c.start)} — {clock(c.end)}</span><span className="mt-2 block text-lg font-semibold text-chord">{name(c.raw)}</span></button>)}</div>
-          {!chords.length && <p className="text-muted-foreground">Nenhum acorde disponível para esta música.</p>}
+          {!chords.length && (analysis?.chords.length === 0 && analysis.key.index >= 0 ? <p className="text-muted-foreground">Nenhum acorde disponível para esta música.</p>
+            : <ProcessCard title="Acordes" text="Identifica o tom e os acordes da música e monta a cifra." action="Processar acordes" ready={tracksReady} busy={!!progress} onClick={props.onProcessChords} />)}
         </>}
       </section>
       <section id="studio-tracks" role="tabpanel" aria-labelledby="studio-tab-tracks" hidden={tab !== 'tracks'}>
@@ -171,7 +178,7 @@ export const Studio = (props: Props) => {
       </section>
       <section id="studio-scores" role="tabpanel" aria-labelledby="studio-tab-scores" hidden={tab !== 'scores'}>
         {mobile && <MobileNotice text="A geração de partituras depende das faixas separadas e também pode exigir muita memória. Recomendamos gerar no computador. Partituras já salvas podem ser abertas na biblioteca." />}
-        <StudioScores song={song} chart={chart} analysis={analysis} tracks={stems.tracks} active={tab === 'scores'} waiting={!!progress || !!stems.progress} onBusyChange={props.onScoreBusyChange} />
+        <StudioScores song={song} chart={chart} analysis={analysis} tracks={stems.tracks} active={tab === 'scores'} waiting={tracksLoading || !!stems.progress} onBusyChange={props.onScoreBusyChange} />
       </section>
     </div>
     <nav className="studio-tabs" aria-label="Estúdio"><div role="tablist" aria-label="Abas do Estúdio" onKeyDown={rovingKeys} className="glass-strong flex w-full max-w-lg gap-1 rounded-2xl border border-border p-2 shadow-lg">{TABS.map(({ id, label, icon: Icon }) => <button key={id} id={`studio-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`studio-${id}`} onClick={() => setTab(id)} className={`relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-xs sm:flex-row sm:gap-2 sm:px-2 sm:text-sm ${tab === id ? 'bg-primary/20 font-semibold text-chord' : 'text-muted-foreground hover:bg-muted'}`}><StudioTabIcon icon={Icon} activity={activityOf(id)} /><span className="truncate">{label}</span>{activityOf(id).status !== 'idle' && <span className="sr-only">: {ACTIVITY_WORD[activityOf(id).status]}</span>}</button>)}</div></nav>

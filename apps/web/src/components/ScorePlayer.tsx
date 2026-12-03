@@ -27,6 +27,7 @@ export const ScorePlayer = ({
   handle,
   onWithMusic,
   scoreOnly = false,
+  placement = 'sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-10 mt-4',
 }: {
   events: SynthEvent[];
   grid: Grid;
@@ -37,6 +38,8 @@ export const ScorePlayer = ({
   /** Turns the score notes on along with the song (runs inside the tap, for iOS audio). */
   onWithMusic: () => void;
   scoreOnly?: boolean;
+  /** Where the bar stays while the page scrolls (the studio pins it above its tabs). */
+  placement?: string;
 }) => {
   const [mode, setMode] = useState<Mode>('score');
   const [playing, setPlaying] = useState(false);
@@ -173,7 +176,7 @@ export const ScorePlayer = ({
     <div
       role="region"
       aria-label="Player da partitura"
-      className="glass sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-10 mt-4 rounded-xl border border-border px-3 py-2"
+      className={`glass ${placement} rounded-xl border border-border px-3 py-2`}
     >
       <div className="flex items-center gap-2">
         <button

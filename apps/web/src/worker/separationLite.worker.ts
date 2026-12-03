@@ -1,9 +1,10 @@
 /// <reference lib="webworker" />
-// Light 4-track separation for phones: SCNet Tran Small on the processor (onnxruntime-web WASM, one thread),
+// Light 4-track separation for phones: SCNet Tran Small on the GPU when the browser gives WebGPU, else on the
+// processor (onnxruntime-web WASM, one thread: the app is not cross-origin isolated, so no shared-memory threads),
 // 11 s chunks with overlap, STFT/iSTFT in JS, each finished stretch encoded to MP3 as it is produced so the
 // whole song is never held as float tracks.
 import { MODELS, SCNET, createStreamingAccumulator, planChunks, scnetSpectrum, scnetStems, scnetTracks, sliceChunk, SCNET_FRAMES } from '@will-music/engine';
-import * as ort from 'onnxruntime-web/wasm';
+import * as ort from 'onnxruntime-web/webgpu';
 import { createAlignedMp3 } from '../lib/mp3.ts';
 import { ensureModel, fetchModel } from '../lib/models.ts';
 import type { SeparationRequest, SeparationResponse, SeparationTracks } from './separationProtocol.ts';
@@ -21,8 +22,13 @@ self.onmessage = async (event: MessageEvent<SeparationRequest>) => {
     const kept = await ensureModel('scnetTran', (loaded) => post({ type: 'progress', stage: 'models', done: loaded, total: MODELS.scnetTran.bytes }));
     stage = 'carregar o modelo de 4 faixas (modo leve)';
     let model: Uint8Array | null = kept ?? (await fetchModel('scnetTran'));
-    const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
-    model = null;
+    const create = (provider: 'webgpu' | 'wasm') => ort.InferenceSession.create(model!, { executionProviders: [provider], graphOptimizationLevel: 'all' });
+    // The phone's GPU first (much faster); any failure there falls back to the processor.
+    const adapter = await (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu?.requestAdapter().catch(() => null);
+    let session = adapter ? await create('webgpu').catch(() => null) : null;
+    let onGpu = !!session;
+    session ??= await create('wasm');
+    if (!onGpu) model = null;
     try {
       const plan = planChunks(samples, SCNET.SEGMENT, SCNET.OVERLAP);
       const encoders = await Promise.all(NAMES.map(() => createAlignedMp3(SCNET.SAMPLE_RATE, 192)));
@@ -33,7 +39,18 @@ self.onmessage = async (event: MessageEvent<SeparationRequest>) => {
         let spec: Float32Array | null = scnetSpectrum(sliceChunk(planar, samples, plan[i]!.start, SCNET.SEGMENT));
         const input = new ort.Tensor('float32', spec, [1, 4, 2049, SCNET_FRAMES]);
         spec = null;
-        const out = await session.run({ [SCNET.INPUT]: input });
+        let out: ort.InferenceSession.ReturnType;
+        try {
+          out = await session.run({ [SCNET.INPUT]: input });
+        } catch (error) {
+          if (!onGpu) throw error;
+          // Out of GPU memory or an unsupported step: go on with this block on the processor.
+          await session.release().catch(() => undefined);
+          session = await create('wasm');
+          onGpu = false;
+          model = null;
+          out = await session.run({ [SCNET.INPUT]: input });
+        }
         input.dispose?.();
         const data = out[SCNET.OUTPUT]?.data;
         if (!(data instanceof Float32Array)) throw new Error('O modelo de separação não devolveu as faixas.');

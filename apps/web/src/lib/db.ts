@@ -71,10 +71,10 @@ export type PeaksRecord = { songId: string; peaks: Float32Array; duration: numbe
 /** Transcribed melody (raw note times); the MusicXML is rebuilt from it on demand. */
 export type ScoreRecord = {
   /** Self-contained saved documents, independent from source audio and analysis. */
-  documents?: Partial<Record<'melody' | 'guitar' | 'keys' | 'drums' | 'choir', string>>;
-  savedType?: 'melody' | 'guitar' | 'keys' | 'drums' | 'choir';
+  documents?: Partial<Record<'melody' | 'guitar' | 'keys' | 'drums' | 'choir' | 'bass' | 'other', string>>;
+  savedType?: 'melody' | 'guitar' | 'keys' | 'drums' | 'choir' | 'bass' | 'other';
   documentGrid?: Grid;
-  documentGrids?: Partial<Record<'melody' | 'guitar' | 'keys' | 'drums' | 'choir', Grid>>;
+  documentGrids?: Partial<Record<'melody' | 'guitar' | 'keys' | 'drums' | 'choir' | 'bass' | 'other', Grid>>;
   guitar?: { notes: NoteEvent[]; source: string };
   songId: string;
   notes: NoteEvent[];
@@ -84,6 +84,9 @@ export type ScoreRecord = {
   createdAt: string;
   /** Polyphonic notes for the keyboard score, and where they came from. */
   piano?: { notes: NoteEvent[]; source: string };
+  /** The bass line (bass clef score) and the rest of the band (two-staff score), from their separated tracks. */
+  bass?: { notes: NoteEvent[]; source: string };
+  other?: { notes: NoteEvent[]; source: string };
   /** Drum hits for the drum score (from a separated drum track). */
   drums?: { hits: DrumHit[] };
   /** The sung notes split into soprano, alto, tenor and bass (choir score and voice guides). */

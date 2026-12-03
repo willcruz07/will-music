@@ -19,12 +19,10 @@ import {
   hasScoreType,
   saveScore,
   scoreGrid,
-  transcribeChoir,
-  transcribeDrums,
-  transcribeKeys,
-  transcribeMelody,
+  TRANSCRIBE,
+  scoreSynthEvents as eventsFor,
 } from '../lib/score.ts';
-import { createScoreSynth, toSynthEvents } from '../lib/synth.ts';
+import { createScoreSynth } from '../lib/synth.ts';
 import { useStems } from '../lib/useStems.ts';
 import { Button } from '../ui/Button.tsx';
 import { rovingKeys } from '../lib/a11y.ts';
@@ -44,21 +42,13 @@ const readType = (): ScoreType => {
   }
 };
 
-/** What the score synth plays for a type: the part on screen, at the real times heard in the song. */
-const eventsFor = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart>) =>
-  type === 'keys'
-    ? toSynthEvents({ notes: score?.piano?.notes })
-    : type === 'drums'
-      ? toSynthEvents({ hits: score?.drums?.hits })
-      : type === 'choir'
-        ? toSynthEvents({ notes: VOICE_PARTS.filter((v) => voices.has(v)).flatMap((v) => score?.choir?.voices[v] ?? []) })
-        : toSynthEvents({ notes: type === 'guitar' ? score?.guitar?.notes ?? score?.notes : score?.notes });
-
 const EMPTY_TEXT: Record<ScoreType, string> = {
   melody: 'O app escuta a voz principal (ou a música inteira, se as faixas não foram separadas) e escreve a melodia com a cifra por cima.',
   guitar: 'O app escuta a voz principal e escreve a melodia em pauta e em tablatura, com a corda e a casa de cada nota.',
   keys: 'O app escuta o piano (ou o acompanhamento) e escreve as duas mãos: clave de sol para a direita e clave de fá para a esquerda, na armadura do tom.',
   drums: 'O app escuta a faixa de bateria e escreve bumbo, caixa e chimbal. Antes, separe as faixas em 4, 6 ou na completa pelos controles do player.',
+  bass: 'O app escuta a faixa do baixo e escreve a linha em clave de fá, com a cifra por cima. Antes, separe as faixas pelos controles do player.',
+  other: 'O app escuta a faixa "Outros" (cordas, sopros, sintetizadores…) e escreve em clave de sol e clave de fá. Antes, separe as faixas pelos controles do player.',
   choir: 'O app escuta as vozes separadas, divide as notas em soprano, contralto, tenor e baixo e escreve a partitura do coral com a letra. Antes, separe as faixas pelos controles do player.',
 };
 
@@ -149,8 +139,7 @@ const SongScorePage = ({ id }: { id: string }) => {
   const generate = () => {
     setError(null);
     setProgress({ stage: 'decode', done: 0, total: 1 });
-    const run = type === 'keys' ? transcribeKeys : type === 'drums' ? transcribeDrums : type === 'choir' ? transcribeChoir : transcribeMelody;
-    void run(song, setProgress)
+    void TRANSCRIBE[type](song, setProgress)
       .then(setScore)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'A transcrição das notas falhou.'))
       .finally(() => setProgress(null));

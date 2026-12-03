@@ -15,7 +15,7 @@ describe('stem separation storage', () => {
     const song = await createSong({ title: 'A', artist: '', durationSec: 1 }, new Blob(['x']));
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    await expect(separateSong(song.id, () => {}, { gpu: undefined, decode })).rejects.toThrow(/precisa de um navegador com WebGPU/);
+    await expect(separateSong(song.id, () => {}, { gpu: undefined, decode })).rejects.toThrow(/não liberou a placa de vídeo/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -70,7 +70,7 @@ describe('review fixes: separation', () => {
     const song = await createSong({ title: 'A', artist: '', durationSec: 1 }, new Blob(['x']));
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    await expect(separateSong(song.id, () => {}, { gpu: { requestAdapter: async () => null }, decode })).rejects.toThrow(/precisa de um navegador com WebGPU/);
+    await expect(separateSong(song.id, () => {}, { gpu: { requestAdapter: async () => null }, decode })).rejects.toThrow(/não liberou a placa de vídeo/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

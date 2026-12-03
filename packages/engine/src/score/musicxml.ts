@@ -11,6 +11,8 @@ export type LeadSheetInput = {
   harmonies: readonly Harmony[];
   /** Adds a guitar tablature part under the melody. */
   tab: boolean;
+  /** Bass clef for low parts (the bass line); treble by default. */
+  clef?: 'treble' | 'bass';
 };
 
 const PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
@@ -133,7 +135,7 @@ export const buildMusicXml = (raw: LeadSheetInput): string => {
       if (bar === 0) {
         xml += tab
           ? `<attributes><divisions>4</divisions>${keyXml}<clef><sign>TAB</sign><line>5</line></clef><staff-details><staff-lines>6</staff-lines>${tuning.join('')}</staff-details></attributes>`
-          : `<attributes><divisions>4</divisions>${keyXml}<clef><sign>G</sign><line>2</line></clef></attributes>${tempo}`;
+          : `<attributes><divisions>4</divisions>${keyXml}${input.clef === 'bass' ? '<clef><sign>F</sign><line>4</line></clef>' : '<clef><sign>G</sign><line>2</line></clef>'}</attributes>${tempo}`;
       }
       const emptyBar = inBar.length > 0 && inBar.every((p) => p.note === undefined) && !inBar.some((p) => harmonyAt.has(p.start) && !tab);
       if (emptyBar) xml += `<note><rest measure="yes"/><duration>${TICKS_PER_BAR}</duration><voice>1</voice></note>`;

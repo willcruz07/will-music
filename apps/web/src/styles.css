@@ -492,6 +492,9 @@ h1 {
   }
 }
 
+/* Drawn score (OSMD): the notes sounding now. */
+.score-note-playing path, .score-note-playing rect { fill: #059669; stroke: #059669; }
+
 /* Score player (alphaTab): playback cursor and highlighted notes. */
 .sheet-paper .at-cursor-bar { background: rgb(16 185 129 / 0.12); }
 .sheet-paper .at-cursor-beat { background: rgb(16 185 129 / 0.85); width: 3px; }

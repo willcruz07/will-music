@@ -12,7 +12,7 @@ import { Button } from '../../ui/Button.tsx';
 import { confirmDialog } from '../../ui/Dialog.tsx';
 import { Mixer } from '../Mixer.tsx';
 import { TracksSkeleton } from '../StudioSkeletons.tsx';
-import { isMobileStudio, mobileLiteSeparationEnabled, MOBILE_LITE_WARNING, MOBILE_TRACKS_NOTICE, setMobileLiteSeparation } from '../../lib/studioDevice.ts';
+import { isMobileStudio, MOBILE_LITE_WARNING, MOBILE_TRACKS_NOTICE } from '../../lib/studioDevice.ts';
 
 const mb = (n: number) => Math.round(n / 1e6);
 
@@ -45,7 +45,6 @@ export const StemsPanel = ({ stems, title, hasAudio, mixer, automaticMix = false
   const [exporting, setExporting] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const mobile = isMobileStudio();
-  const [liteEnabled, setLiteEnabled] = useState(mobileLiteSeparationEnabled);
   // Time per separated block, to show how long the rest will take (and to measure phones).
   const timing = useRef<{ started: number; done: number; at: number } | null>(null);
   // One reporter per separation (it keeps the download speed and block times).
@@ -110,7 +109,7 @@ export const StemsPanel = ({ stems, title, hasAudio, mixer, automaticMix = false
               <span className="mt-1 block text-xs text-muted-foreground">{info.description}</span>
               {!done && <span className="mt-1 block text-xs text-muted-foreground">Leva {info.effort}.</span>}
               {!done && heavyOnThisDevice(mode) && (
-                <span className="mt-1 block text-xs text-danger">Pesado para iPhone e iPad: pode fechar o app. Prefira separar no computador e trazer a música pelo pacote.</span>
+                <span className="mt-1 block text-xs text-danger">Pesado para celular e tablet: pode fechar o app. Se fechar, tente as 4 faixas ou separe no computador e traga a música pelo pacote.</span>
               )}
             </button>
           </li>
@@ -131,16 +130,10 @@ export const StemsPanel = ({ stems, title, hasAudio, mixer, automaticMix = false
           {error}
         </p>
       )}
-      {mobile && !liteEnabled && !hasStems ? (
-        <div className="space-y-3">
-          <p className="rounded-xl border border-border bg-surface p-3 text-sm leading-relaxed text-muted-foreground">{MOBILE_TRACKS_NOTICE}</p>
-          <p className="text-sm text-muted-foreground">{MOBILE_LITE_WARNING}</p>
-          <Button variant="outline" onClick={() => { setMobileLiteSeparation(true); setLiteEnabled(true); }}>Ativar separação leve (experimental)</Button>
-        </div>
-      ) : !hasStems || choosing ? (
+      {!hasStems || choosing ? (
         <>
           {mobile
-            ? <><p className="mb-2 rounded-xl border border-border bg-surface p-3 text-sm leading-relaxed text-muted-foreground">{MOBILE_TRACKS_NOTICE}</p><p className="mb-2 text-xs text-muted-foreground">{MOBILE_LITE_WARNING} <button type="button" className="font-semibold text-chord underline" onClick={() => { setMobileLiteSeparation(false); setLiteEnabled(false); }}>Desativar</button></p></>
+            ? <><p className="mb-2 rounded-xl border border-border bg-surface p-3 text-sm leading-relaxed text-muted-foreground">{MOBILE_TRACKS_NOTICE}</p><p className="mb-2 text-xs text-muted-foreground">{MOBILE_LITE_WARNING}</p></>
             : <p className="mb-2 text-sm text-muted-foreground">A música é separada em voz, bateria, baixo, guitarra, piano e outros. O modelo é baixado uma vez e reutilizado nas próximas músicas. A separação precisa de WebGPU.</p>}
           {chooser}
           <StorageNote />

@@ -12,6 +12,7 @@ import {
   chordsToHarmony,
   detectDrumHits,
   estimateTempo,
+  keyFifths,
   quantize,
   splitVoices,
   tickAt,
@@ -20,16 +21,22 @@ import {
 import type { TranscriptionRequest, TranscriptionResponse } from '../worker/transcription.worker.ts';
 import { type ScoreRecord, type Song, db, now } from './db.ts';
 import { getStems } from './stems.ts';
+import { INSTRUMENTS, type InstrumentId, writtenFifths, writtenOffset } from './sheet/instruments.ts';
+import { toSynthEvents } from './synth.ts';
+import type { VoicePart } from '@will-music/engine';
 
 export type ScoreProgress = { stage: 'decode' | 'models' | 'notes'; done: number; total: number };
 
 /** The kinds of score the app writes. */
-export type ScoreType = 'melody' | 'guitar' | 'keys' | 'drums' | 'choir';
+export type ScoreType = 'melody' | 'guitar' | 'keys' | 'drums' | 'choir' | 'bass' | 'other';
 export const SCORE_TYPES: { type: ScoreType; label: string; hint: string }[] = [
-  { type: 'melody', label: 'Melodia', hint: 'A linha da voz com a cifra por cima.' },
-  { type: 'guitar', label: 'Guitarra', hint: 'A melodia em pauta e tablatura, com as casas de cada nota.' },
-  { type: 'keys', label: 'Teclado', hint: 'Clave de sol e clave de fá, com a armadura do tom.' },
+  // One score per separated track, written the way that instrument reads (the choir is a second way to write the voice).
+  { type: 'melody', label: 'Voz', hint: 'A linha da voz com a cifra por cima.' },
   { type: 'drums', label: 'Bateria', hint: 'Bumbo, caixa e chimbal. Precisa da faixa de bateria separada.' },
+  { type: 'bass', label: 'Baixo', hint: 'A linha do baixo em clave de fá, com a cifra por cima.' },
+  { type: 'guitar', label: 'Violão / Guitarra', hint: 'A linha do violão ou da guitarra em pauta e tablatura, com as casas de cada nota.' },
+  { type: 'keys', label: 'Piano / Teclado', hint: 'Clave de sol e clave de fá, com a armadura do tom.' },
+  { type: 'other', label: 'Outros', hint: 'A linha que mais se destaca na faixa (metais, sax, cordas, sintetizadores…) em uma pauta. Escolha o instrumento para a pauta sair transposta.' },
   { type: 'choir', label: 'Coral (SATB)', hint: 'Soprano, contralto, tenor e baixo, com a letra. Cada naipe tem uma guia com som de piano.' },
 ];
 
@@ -60,17 +67,19 @@ type AnalysisLike = { key: KeyResult; chords: ChordSegment[] } | undefined;
 const usableChords = (analysis: AnalysisLike) => (analysis?.chords ?? []).filter((c) => c.raw !== 'N' && c.raw !== 'X');
 
 /** Builds the lead sheet (melody + chords, optionally guitar tab) from the stored melody. */
-export const buildSongScore = (song: Pick<Song, 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, opts: { tab: boolean; bpm?: number }): string => {
+export const buildSongScore = (song: Pick<Song, 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, opts: { tab: boolean; bpm?: number; clef?: 'treble' | 'bass' }): string => {
   const bpm = safeBpm(opts.bpm ?? score.bpm, score.notes);
   const chords = analysis?.chords ?? [];
   const grid = buildGrid(bpm, score.notes.map((n) => n.start), usableChords(analysis).map((c) => c.start));
-  return buildMusicXml({ title: song.title, artist: song.artist, bpm, key: analysis?.key, notes: quantize(score.notes, grid), harmonies: chordsToHarmony(chords, grid), tab: opts.tab });
+  return buildMusicXml({ title: song.title, artist: song.artist, bpm, key: analysis?.key, notes: quantize(score.notes, grid), harmonies: chordsToHarmony(chords, grid), tab: opts.tab, clef: opts.clef });
 };
 
 /** Whether the stored score already has what a type needs. */
 export const hasScoreType = (score: ScoreRecord | undefined, type: ScoreType): boolean =>
   !!score &&
-  (score.documents ? !!score.documents[type] : (type === 'keys'
+  (score.documents ? !!score.documents[type] : (type === 'bass' || type === 'other'
+    ? !!score[type]?.notes.length
+    : type === 'keys'
     ? !!score.piano?.notes.length
     : type === 'drums'
       ? !!score.drums?.hits.length
@@ -85,7 +94,9 @@ export const scoreGrid = (type: ScoreType, analysis: AnalysisLike, score: ScoreR
   if (score.documents?.[type] && score.documentGrid) return score.documentGrid;
   const chordStarts = usableChords(analysis).map((c) => c.start);
   const onsets =
-    type === 'choir'
+    type === 'bass' || type === 'other'
+      ? score[type]!.notes.map((n) => n.start)
+      : type === 'choir'
       ? VOICE_PARTS.flatMap((v) => score.choir!.voices[v]).map((n) => n.start)
       : type === 'keys'
         ? score.piano!.notes.map((n) => n.start)
@@ -101,10 +112,15 @@ export const buildScoreXml = (
   song: Pick<Song, 'title' | 'artist'>,
   analysis: AnalysisLike,
   score: ScoreRecord | undefined,
-  extra: { lyrics?: readonly { time: number; text: string }[] } = {},
+  extra: { lyrics?: readonly { time: number; text: string }[]; instrument?: InstrumentId } = {},
 ): string | null => {
   if (score?.documents?.[type]) return score.documents[type]!;
   if (!score || !hasScoreType(score, type)) return null;
+  if (type === 'other') {
+    const written = forInstrument(score.other!.notes, analysis, extra.instrument);
+    return buildSongScore(song, written.analysis, { ...score, notes: written.notes }, { tab: false, clef: written.clef });
+  }
+  if (type === 'bass') return buildSongScore(song, analysis, { ...score, notes: score.bass!.notes }, { tab: false, clef: 'bass' });
   if (type === 'melody' || type === 'guitar') return buildSongScore(song, analysis, type === 'guitar' && score.guitar ? { ...score, notes: score.guitar.notes } : score, { tab: type === 'guitar' });
   const grid = scoreGrid(type, analysis, score)!;
   const bpm = grid.bpm;
@@ -211,6 +227,29 @@ export const transcribeKeys = async (song: Song, onProgress: (p: ScoreProgress) 
   return store(song, { piano: { notes: keys, source: pick?.name ?? 'mix' } }, keys);
 };
 
+/** Bass line: the melody line of the bass track (or of the whole song). */
+export const transcribeBass = async (song: Song, onProgress: (p: ScoreProgress) => void): Promise<ScoreRecord> => {
+  onProgress({ stage: 'decode', done: 0, total: 1 });
+  const pick = ((await getStems(song.id))?.tracks ?? []).find((t) => t.name === 'bass');
+  const blob = pick?.blob ?? (await db.audio.get(song.id))?.blob;
+  if (!blob) throw new Error('Esta música não tem áudio para transcrever.');
+  const { notes } = await runWorker(await decodeMono(blob, BASIC_PITCH.SAMPLE_RATE), false, onProgress);
+  const low = notes.filter((n) => n.pitch <= 67);
+  if (low.length === 0) throw new Error('Nenhuma nota clara de baixo foi encontrada.');
+  return store(song, { bass: { notes: low, source: pick?.name ?? 'mix' } }, low);
+};
+
+/** The rest of the band: the line that stands out in the "other" track (horns, sax, strings…), on one staff. */
+export const transcribeOther = async (song: Song, onProgress: (p: ScoreProgress) => void): Promise<ScoreRecord> => {
+  onProgress({ stage: 'decode', done: 0, total: 1 });
+  const pick = ((await getStems(song.id))?.tracks ?? []).find((t) => t.name === 'other');
+  if (!pick) throw new Error('Esta partitura precisa da faixa "Outros": separe a música em faixas antes.');
+  const { notes } = await runWorker(await decodeMono(pick.blob, BASIC_PITCH.SAMPLE_RATE), false, onProgress);
+  const kept = notes.filter((n) => n.pitch >= 33 && n.pitch <= 96);
+  if (kept.length === 0) throw new Error('Nenhuma nota clara foi encontrada nesta faixa.');
+  return store(song, { other: { notes: kept, source: pick.name } }, kept);
+};
+
 export const DRUMS_NEED_STEMS = 'A partitura de bateria precisa da faixa de bateria: abra os controles do player e separe em 4, 6 faixas ou na completa.';
 
 /** Drum part from the separated drum track. */
@@ -250,6 +289,8 @@ export const TRANSCRIBE: Record<ScoreType, (song: Song, onProgress: (p: ScorePro
   keys: transcribeKeys,
   drums: transcribeDrums,
   choir: transcribeChoir,
+  bass: transcribeBass,
+  other: transcribeOther,
 };
 
 export const downloadText = (text: string, fileName: string, type: string): void => {
@@ -259,4 +300,49 @@ export const downloadText = (text: string, fileName: string, type: string): void
   a.download = fileName;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+/** What the score synth plays for a type: the part on screen, at the real times heard in the song. */
+export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart> = new Set(VOICE_PARTS)) =>
+  type === 'keys' || type === 'other'
+    ? toSynthEvents({ notes: type === 'other' ? score?.other?.notes : score?.piano?.notes })
+    : type === 'bass'
+    ? toSynthEvents({ notes: score?.bass?.notes })
+    : type === 'drums'
+      ? toSynthEvents({ hits: score?.drums?.hits })
+      : type === 'choir'
+        ? toSynthEvents({ notes: VOICE_PARTS.filter((v) => voices.has(v)).flatMap((v) => score?.choir?.voices[v] ?? []) })
+        : toSynthEvents({ notes: type === 'guitar' ? score?.guitar?.notes ?? score?.notes : score?.notes });
+
+const ROOT_PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
+const ROOT_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// Tonic of the major and of the minor key for each number of fifths (-7 to 7).
+const MAJOR_BY_FIFTHS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
+const MINOR_BY_FIFTHS = ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'];
+/** A chord label from the analysis ("A:min7") moved by some semitones; the quality and the bass degree stay. */
+const shiftChord = (raw: string, semitones: number): string => {
+  const [root = '', ...rest] = raw.split(':');
+  const pc = ROOT_PC[root];
+  return pc === undefined ? raw : [ROOT_NAMES[(((pc + semitones) % 12) + 12) % 12], ...rest].join(':');
+};
+
+/**
+ * One melodic part written for an instrument: a transposing one (sax, trumpet, clarinet, horn) gets the notes, the
+ * key and the chord names it reads; with no instrument the part stays in concert pitch. The clef is the
+ * instrument's, or follows the notes (bass clef for a low line).
+ */
+export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLike, id: InstrumentId | undefined) => {
+  const offset = writtenOffset(id);
+  const written = offset ? notes.map((n) => ({ ...n, pitch: n.pitch + offset })) : [...notes];
+  const sorted = written.map((n) => n.pitch).sort((a, b) => a - b);
+  const clef: 'treble' | 'bass' = id ? (INSTRUMENTS[id].clef === 'bass' ? 'bass' : 'treble') : (sorted[sorted.length >> 1] ?? 60) < 55 ? 'bass' : 'treble';
+  if (!offset || !analysis) return { notes: written, analysis, clef };
+  const fifths = writtenFifths(keyFifths(analysis.key), id);
+  const minor = analysis.key.mode === 'minor';
+  const root = (minor ? MINOR_BY_FIFTHS : MAJOR_BY_FIFTHS)[fifths + 7]!;
+  return {
+    notes: written,
+    analysis: { key: { ...analysis.key, root, label: `${root} ${analysis.key.mode}` }, chords: analysis.chords.map((c) => ({ ...c, raw: c.raw === 'N' || c.raw === 'X' ? c.raw : shiftChord(c.raw, offset) })) },
+    clef,
+  };
 };

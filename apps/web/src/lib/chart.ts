@@ -73,7 +73,8 @@ export const buildChart = (input: { title: string; artist: string; key: KeyResul
   const lines = [...input.lines].sort((a, b) => a.start - b.start);
   const out = [`{title: ${input.title}}`];
   if (input.artist) out.push(`{artist: ${input.artist}}`);
-  out.push(`{key: ${keyToChord(input.key)}}`, '');
+  // index -1: no key yet (the lyrics were processed before the chords).
+  out.push(...(input.key.index < 0 ? [] : [`{key: ${keyToChord(input.key)}}`]), '');
   if (lines.length === 0) {
     out.push(...chordRows(chords));
     return `${out.join('\n')}\n`;

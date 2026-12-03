@@ -27,8 +27,8 @@ it('shows the available saved parts and tempo on a score card', async () => {
   await saveStudioScores(song, { songId: song.id, notes: [{ pitch: 60, start: 0, end: 1, velocity: 1 }], bpm: 96, source: 'lead', model: '', createdAt: '' }, { melody: '<melody/>', keys: '<keys/>' });
   render(<MemoryRouter initialEntries={['/?aba=partituras']}><Library /></MemoryRouter>);
   expect(await screen.findByText('2 partes disponíveis para visualizar, tocar e imprimir.')).toBeInTheDocument();
-  expect(screen.getByText('Melodia')).toBeInTheDocument();
-  expect(screen.getByText('Teclado')).toBeInTheDocument();
+  expect(screen.getByText('Voz')).toBeInTheDocument();
+  expect(screen.getByText('Piano / Teclado')).toBeInTheDocument();
   expect(screen.getByText('≈ 96 BPM')).toBeInTheDocument();
 });
 it('refreshes score cards after import while the score tab stays open', async () => {

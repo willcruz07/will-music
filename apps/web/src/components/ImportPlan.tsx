@@ -1,4 +1,4 @@
-import { Download, FileText, Grid2X2, SlidersHorizontal } from 'lucide-react';
+import { Download, FileText, Grid2X2, Music4, SlidersHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { MODELS } from '@will-music/engine';
 import { CHORD_MODELS, listCachedModels } from '../lib/models.ts';
@@ -41,13 +41,10 @@ export const ImportPlan = () => {
     <div className="progress-fade rounded-xl border border-border bg-surface p-4">
       <p className="text-sm font-semibold">O que acontece ao analisar</p>
       <ol className="mt-3 space-y-3">
-        <Row icon={<Grid2X2 className="size-4" />} title="1. Acordes e tom" text="Primeira etapa a terminar: a cifra já aparece enquanto o resto continua." />
-        {mobile
-          ? <Row icon={<FileText className="size-4" />} title="2. Letra" text="Buscada no LRCLIB pelo nome da música e do artista." />
-          : <>
-            <Row icon={<SlidersHorizontal className="size-4" />} title="2. Faixas" text={plan && !plan.webgpu ? 'Indisponível neste navegador (precisa de WebGPU, no Chrome ou Edge atualizados). A análise segue com o áudio original.' : 'Voz, bateria, baixo, guitarra, piano e outros, separados na placa de vídeo.'} />
-            <Row icon={<FileText className="size-4" />} title="3. Letra" text="Buscada no LRCLIB e sincronizada com a voz separada; sem texto encontrado, é transcrita." />
-          </>}
+        <Row icon={<SlidersHorizontal className="size-4" />} title="1. Faixas" text={mobile ? 'Opcional, na aba Faixas: voz, bateria, baixo e outros. Pode não funcionar no celular; você pode tentar.' : plan && !plan.webgpu ? 'A placa de vídeo (WebGPU) não está disponível agora. Recarregue a página ou reabra o navegador para separar as faixas; acordes e letra funcionam com o áudio original.' : 'Começa sozinha: voz, bateria, baixo, guitarra, piano e outros, separados na placa de vídeo.'} />
+        <Row icon={<Grid2X2 className="size-4" />} title="2. Acordes e tom" text="Na aba Acordes, toque em Processar acordes: a cifra é montada com o tom e os acordes." />
+        <Row icon={<FileText className="size-4" />} title="3. Letra" text={mobile ? 'Na aba Letras, toque em Processar letra: buscada no LRCLIB pelo nome da música e do artista.' : 'Na aba Letras, toque em Processar letra: buscada no LRCLIB e sincronizada com a voz separada; sem texto encontrado, é transcrita.'} />
+        <Row icon={<Music4 className="size-4" />} title="4. Partituras" text="Na aba Partituras, toque em Processar partitura: melodia, guitarra, teclado, bateria ou coral, escritos a partir das faixas separadas." />
       </ol>
       {plan && plan.download > 0 && <p className="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground"><Download className="mt-0.5 size-3.5 shrink-0" aria-hidden /> Primeira vez neste aparelho: cerca de {formatBytes(plan.download)} de modelos serão baixados, só uma vez.</p>}
       {mobile && <p className="mt-3 text-xs text-muted-foreground">{MOBILE_MODELS_NOTICE}</p>}
