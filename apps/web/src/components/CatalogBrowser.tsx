@@ -9,6 +9,8 @@ import { rovingKeys } from '../lib/a11y.ts';
 import { Button } from '../ui/Button.tsx';
 import { CatalogArtistPhoto } from './CatalogArtistPhoto.tsx';
 import { CatalogFiltersSheet } from './CatalogFiltersSheet.tsx';
+import { SheetSelect } from '../ui/SheetSelect.tsx';
+import { MUSICAL_STYLES } from '../lib/musicianProfile.ts';
 import { useCardReveal } from '../lib/useCardReveal.ts';
 
 export const CatalogBrowser = ({ artist }: { artist?: CatalogArtist }) => {
@@ -109,6 +111,10 @@ export const CatalogBrowser = ({ artist }: { artist?: CatalogArtist }) => {
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-surface px-3"><Search className="size-4 shrink-0 text-muted-foreground" /><input value={search} onChange={e => setSearch(e.target.value)} aria-label={artist ? `Buscar cifras de ${artist.name}` : 'Buscar no catálogo'} placeholder={artist || field === 'title' ? 'Buscar título' : 'Buscar artista'} className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></label>
         <Button variant="outline" aria-label={hasFilters ? `Filtros: ${filterLabels.join(', ')}` : 'Filtros'} title={hasFilters ? filterLabels.join(' · ') : 'Filtrar catálogo'} aria-haspopup="dialog" aria-expanded={filterOpen} className={`max-w-[48%] shrink-0 gap-1.5 px-3 ${hasFilters ? 'border-primary text-chord' : ''}`} onClick={() => setFilterOpen(true)}><SlidersHorizontal className="size-4 shrink-0" /><span className="truncate">{hasFilters ? filterLabels.join(' · ') : 'Filtros'}</span></Button>
       </div>
+      {/* Genre: always "Todos" until chosen; the same style filter as the sheet, with the app's standard list. */}
+      <SheetSelect label="Gênero musical" title="Gênero musical" value={style} onChange={(value) => applyFilters({ ...filters, style: value })} className="mt-2 min-h-11 w-full rounded-xl"
+        renderValue={(option) => <><span className="text-muted-foreground">Gênero: </span>{option?.label ?? style}</>}
+        options={[{ value: '', label: 'Todos' }, ...[...new Set([...MUSICAL_STYLES, ...(style ? [style] : [])])].map((name) => ({ value: name, label: name }))]} />
       {hasFilters && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-words text-xs text-chord">{filterLabels.join(' · ')}</span><button className="inline-flex min-h-9 items-center gap-1 text-xs text-muted-foreground" onClick={() => applyFilters({})}><X className="size-3" />Limpar filtros</button></div>}
     </div>
     {!online && <p role="status" className="mt-3 flex gap-2 text-sm text-muted-foreground"><CloudOff className="size-4 shrink-0" /> Você está offline. Abra suas cifras salvas na biblioteca.</p>}

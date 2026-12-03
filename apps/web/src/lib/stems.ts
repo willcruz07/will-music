@@ -6,6 +6,16 @@ import { type StemName, type StemsRecord, db, now } from './db.ts';
 import { listCachedModels } from './models.ts';
 import { type StorageApi, ensureRoom, formatBytes, isQuotaError, requestPersistence, storageStatus, explainQuota } from './storage.ts';
 
+const SIX_FAILED_KEY = 'wm-six-tracks-failed';
+/** The 6 tracks already failed on this device (its GPU): the automatic separation goes straight to the light 4. */
+export const sixTracksFailedHere = (): boolean => {
+  try { return localStorage.getItem(SIX_FAILED_KEY) === '1'; } catch { return false; }
+};
+/** Remembered per device; a manual 6-track run that works clears it (a new GPU, a driver update). */
+export const rememberSixTracksFailed = (failed: boolean): void => {
+  try { if (failed) localStorage.setItem(SIX_FAILED_KEY, '1'); else localStorage.removeItem(SIX_FAILED_KEY); } catch { /* per-device convenience only */ }
+};
+
 export const NO_WEBGPU = 'O Chrome não liberou a placa de vídeo (WebGPU) agora. Recarregue a página; se continuar, feche e abra o navegador e confira se a aceleração por hardware está ligada nas configurações. Navegadores sem WebGPU (como o Safari antigo) não separam faixas.';
 
 export type SeparationProgress = { stage: 'models' | 'separate'; done: number; total: number };
@@ -20,10 +30,10 @@ export const MODE_INFO: Record<StemMode, { label: string; description: string; m
   const demucs: ModelId[] = ['demucs6s'];
   return {
     vocals: { label: 'Voz e instrumental', description: 'Voz principal, vocais de apoio e instrumental. Para karaokê e para ensaiar o canto.', models: kara2, downloadBytes: bytes(kara2), effort: 'alguns minutos' },
+    // The light SCNet model everywhere: on the GPU when it works, else on the processor (several cores on a computer).
     four: isMobileStudio()
-      // Phones: the light SCNet model on the processor (WebGPU and the 285 MB model do not fit there).
       ? { label: '4 faixas (modo leve)', description: 'Voz, bateria, baixo e outros, com um modelo reduzido para o celular. Para 6 faixas e melhor desempenho, use um computador.', models: ['scnetTran'], downloadBytes: bytes(['scnetTran']), effort: 'vários minutos (no celular é mais lento)' }
-      : { label: '4 faixas', description: 'Voz, bateria, baixo e outros. Para tocar junto tirando o seu instrumento.', models: demucs, downloadBytes: bytes(demucs), effort: 'vários minutos' },
+      : { label: '4 faixas (modo leve)', description: 'Voz, bateria, baixo e outros, com um modelo menor. Funciona sem placa de vídeo compatível: usa o processador, em vários núcleos ao mesmo tempo.', models: ['scnetTran'], downloadBytes: bytes(['scnetTran']), effort: 'alguns minutos com placa de vídeo, de 5 a 20 sem ela' },
     six: { label: '6 faixas', description: 'Voz, bateria, baixo, violão/guitarra, piano e outros. Para estudar cada instrumento.', models: demucs, downloadBytes: bytes(demucs), effort: isMobileStudio() ? 'vários minutos, se o aparelho aguentar (precisa de WebGPU)' : 'vários minutos' },
     full: { label: 'Completa', description: 'As 6 faixas com a voz dividida em principal e apoio (7 faixas). O máximo de controle.', models: [...demucs, ...kara2], downloadBytes: bytes([...demucs, ...kara2]), effort: 'o dobro do tempo' },
   };
@@ -31,9 +41,9 @@ export const MODE_INFO: Record<StemMode, { label: string; description: string; m
 
 // The study player uses six tracks. Vocal-specific modes remain available to the vocal division features.
 // Phones and tablets may try both: the light 4 tracks, or the full 6 where the browser gives WebGPU.
-export const availableModes = (): StemMode[] => (isMobileStudio() ? ['four', 'six'] : ['six']);
-/** Phones' 4 tracks use the light SCNet model (on the GPU when the browser allows, else the processor). */
-const usesLightModel = (mode: StemMode): boolean => isMobileStudio() && mode === 'four';
+export const availableModes = (): StemMode[] => (isMobileStudio() ? ['four', 'six'] : ['six', 'four']);
+/** The 4 tracks use the light SCNet model (on the GPU when the browser allows, else the processor). */
+const usesLightModel = (mode: StemMode): boolean => mode === 'four';
 
 export const decodeForSeparation = async (blob: Blob): Promise<{ planar: Float32Array; samples: number }> => {
   const context = new OfflineAudioContext(2, 1, SEPARATION_GEOMETRY.sampleRate);

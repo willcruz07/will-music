@@ -88,7 +88,7 @@ export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, o
     </div>
     <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">Para editar, salve as partituras: elas vão para a sua lista de Partituras, onde você abre, edita e guarda quando quiser.</p>
     <p className="mt-3 text-sm text-muted-foreground">{type === 'choir' ? 'Divisão SATB estimada a partir da voz separada; revise os naipes antes de usar.' : info.hint}</p>
-    {waiting || !tracks?.length ? <ProcessCard className="mt-5" title={`Partitura de ${info.label.toLowerCase()}`} text="Escreve as notas a partir da faixa separada. Leva alguns minutos." action="Processar partitura" ready={false} /> : <>
+    {waiting || !tracks?.length ? <ProcessCard className="mt-5" title={`Partitura de ${info.label.toLowerCase()}`} text="Escreve as notas a partir da faixa separada. Leva alguns minutos." action="Processar partitura" ready={false} separating={waiting} /> : <>
       {progress && <div className="mt-5" role="status"><p className="text-sm">{progress.stage === 'decode' ? 'Preparando a faixa…' : progress.stage === 'models' ? 'Carregando modelo de notas…' : `Identificando notas… ${progress.done} de ${progress.total}`}</p><ProgressBar fraction={progress.total ? progress.done / progress.total : undefined} /><Button className="mt-2" variant="ghost" onClick={() => { controller.current?.abort(); setError('Geração cancelada. Você pode tentar novamente.'); }}>Cancelar</Button></div>}
       {progress && <ScoreSkeleton />}
       {error && <p className="mt-4 text-sm text-danger" role="alert">{error}</p>}

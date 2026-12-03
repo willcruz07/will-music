@@ -155,7 +155,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
         }, stepSignal('tracks'), forSeparation).finally(() => { forSeparation = undefined; });
         if (prepared.warning) warnings.push(prepared.warning);
         tracksTask.status = prepared.stems ? 'done' : 'skipped';
-        tracksTask.label = prepared.stems ? 'Faixas prontas' : 'Continuando com o áudio original';
+        tracksTask.label = prepared.stems ? (prepared.notice ?? 'Faixas prontas') : 'Continuando com o áudio original';
       } catch (error) {
         controller.signal.throwIfAborted();
         if (stepCancelled('tracks')) {
@@ -167,7 +167,7 @@ export const runPipeline = async (songId: string, onProgress: (p: PipelineProgre
         }
         tracksTask.status = 'error';
         tracksTask.label = 'Separação indisponível';
-        warnings.push('Não foi possível separar as faixas. A letra continua com o áudio original.');
+        warnings.push('Não foi possível separar as 6 faixas neste computador. Na aba Faixas, tente "4 faixas (modo leve)", que funciona no processador. Acordes e letra funcionam com o áudio original.');
         console.warn('Separação inicial não terminou', error);
       }
       tracksTask.detail = undefined;

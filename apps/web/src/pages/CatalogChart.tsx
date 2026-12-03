@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ChartView } from '../components/ChartView.tsx';
 import { ChordHelp } from '../components/ChordHelp.tsx';
-import { ChartDisplaySelect } from '../components/ChartDisplaySelect.tsx';
+import { ChartColumnsToggle, ChartDisplaySelect, useChartColumns } from '../components/ChartDisplaySelect.tsx';
 import type { ChartDisplay } from '../lib/chartDisplay.ts';
 import { CatalogOptions } from '../components/CatalogOptions.tsx';
 import { CatalogReviews } from '../components/CatalogReviews.tsx';
@@ -33,6 +33,7 @@ export const CatalogChart = () => {
   const [transpose, setTranspose] = useState(0);
   const [fontSize, setFontSize] = useState(16);
   const [display, setDisplay] = useState<ChartDisplay>('full');
+  const [columns, setColumns] = useChartColumns();
   const [help, setHelp] = useState<{ chord: string; anchor: DOMRect } | null>(null);
   useEffect(() => {
     let active = true;
@@ -92,7 +93,7 @@ export const CatalogChart = () => {
       {ownOption && <Button variant="ghost" disabled={saving || !online} onClick={removeOption}><Trash2 className="size-4" />Apagar minha opção</Button>}</div>
       <p className="mt-3 text-xs text-muted-foreground">{savedId ? 'Sua cópia local está disponível offline. Edições anteriores foram preservadas.' : 'Salve para abrir offline e usar edição, impressão e listas na biblioteca. Ao editar, você escolhe salvar só para você ou enviar como opção para a comunidade.'}{!online ? ' Você está offline.' : ''}</p></header>
       {saveError && <p role="alert" className="mt-3 rounded-xl border border-danger/30 p-3 text-sm text-danger">{saveError} A cifra continua aberta; você pode tentar novamente.</p>}
-      <div className="mt-6 min-w-0 rounded-2xl border border-border bg-surface p-4 sm:p-6">{text.trim() && <ChartDisplaySelect value={display} onChange={v => { setHelp(null); setDisplay(v); }} className="mb-4 max-w-full overflow-x-auto" />}{text.trim() ? <ChartView key={selected} display={display} chordPro={text} transpose={transpose} preferFlats={key ? prefersFlats(key) : false} spellKey={key} fontSize={fontSize} onChordTap={(chord, anchor) => setHelp({ chord, anchor })} /> : <p className="text-muted-foreground">Esta cifra ainda não tem conteúdo disponível.</p>}</div>
+      <div className="mt-6 min-w-0 rounded-2xl border border-border bg-surface p-4 sm:p-6">{text.trim() && <div className="mb-4 flex flex-wrap items-center gap-2"><ChartDisplaySelect value={display} onChange={v => { setHelp(null); setDisplay(v); }} className="max-w-full overflow-x-auto" /><ChartColumnsToggle value={columns} onChange={setColumns} /></div>}{text.trim() ? <ChartView columns={columns} key={selected} display={display} chordPro={text} transpose={transpose} preferFlats={key ? prefersFlats(key) : false} spellKey={key} fontSize={fontSize} onChordTap={(chord, anchor) => setHelp({ chord, anchor })} /> : <p className="text-muted-foreground">Esta cifra ainda não tem conteúdo disponível.</p>}</div>
       <CatalogReviews chart={item} itemKey={selected} onChange={setItem} />
       {help && <ChordHelp key={help.chord} chord={help.chord} anchor={help.anchor} onClose={() => setHelp(null)} strict />}
     </>}

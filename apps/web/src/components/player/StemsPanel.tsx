@@ -134,7 +134,7 @@ export const StemsPanel = ({ stems, title, hasAudio, mixer, automaticMix = false
         <>
           {mobile
             ? <><p className="mb-2 rounded-xl border border-border bg-surface p-3 text-sm leading-relaxed text-muted-foreground">{MOBILE_TRACKS_NOTICE}</p><p className="mb-2 text-xs text-muted-foreground">{MOBILE_LITE_WARNING}</p></>
-            : <p className="mb-2 text-sm text-muted-foreground">A música é separada em voz, bateria, baixo, guitarra, piano e outros. O modelo é baixado uma vez e reutilizado nas próximas músicas. A separação precisa de WebGPU.</p>}
+            : <p className="mb-2 text-sm text-muted-foreground">6 faixas (voz, bateria, baixo, violão/guitarra, piano e outros) usam a placa de vídeo (WebGPU). Sem placa compatível, use 4 faixas (modo leve), que roda no processador. Cada modelo é baixado uma vez e reutilizado nas próximas músicas.</p>}
           {chooser}
           <StorageNote />
           {hasStems && (

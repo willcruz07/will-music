@@ -2,15 +2,13 @@ import { downmixMean } from '@will-music/engine';
 import { type StemsRecord } from './db.ts';
 import { decodeForAnalysis } from './decode.ts';
 import { getSessionStems, setSessionStems } from './sessionStems.ts';
-import { hasUsableWebGpu, listStemSets, separateSong, type SeparationProgress } from './stems.ts';
+import { hasUsableWebGpu, listStemSets, rememberSixTracksFailed, separateSong, sixTracksFailedHere, type SeparationProgress } from './stems.ts';
 import { isMobileStudio } from './studioDevice.ts';
 
-/** True when the desktop analysis will separate this song (no six-track set yet, and WebGPU works). */
+/** True when the desktop analysis will separate this song (no track set yet; without WebGPU the light 4 tracks run). */
 export const separationNeeded = async (songId: string): Promise<boolean> => {
   if (isMobileStudio()) return false;
-  if (getSessionStems(songId) ?? (await listStemSets(songId)).find((set) => set.mode === 'six')) return false;
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu;
-  return hasUsableWebGpu(gpu);
+  return !(getSessionStems(songId) ?? (await listStemSets(songId)).find((set) => set.mode === 'six'));
 };
 
 export const prepareAnalysisStems = async (
@@ -19,17 +17,35 @@ export const prepareAnalysisStems = async (
   signal?: AbortSignal,
   /** The audio already decoded at the separation rate (decodeStudioAudio), so it is not decoded again. */
   decoded?: { planar: Float32Array; samples: number },
-): Promise<{ stems?: StemsRecord; warning?: string }> => {
+): Promise<{ stems?: StemsRecord; warning?: string; notice?: string }> => {
   signal?.throwIfAborted();
   if (isMobileStudio()) return {};
   const existing = getSessionStems(songId) ?? (await listStemSets(songId)).find((set) => set.mode === 'six');
   if (existing) return { stems: existing };
+  // The light 4 tracks: on the GPU if it works, else on the processor's cores.
+  const light = async (notice: string) => {
+    const audio = decoded;
+    const result = await separateSong(songId, progress, { mode: 'four', persist: false, signal, ...(audio ? { decode: async () => audio } : {}) });
+    setSessionStems(songId, result.record);
+    return { stems: result.record, notice };
+  };
   const gpu = (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu;
-  if (!(await hasUsableWebGpu(gpu))) return { warning: 'Separação indisponível neste navegador. A letra e os acordes foram analisados a partir do áudio original.' };
+  if (!(await hasUsableWebGpu(gpu))) return light('Sem placa de vídeo compatível: separado em 4 faixas (modo leve), no processador.');
+  if (sixTracksFailedHere()) return light('As 6 faixas não rodam neste aparelho: separado em 4 faixas (modo leve). Para tentar as 6 de novo, use a aba Faixas.');
   signal?.throwIfAborted();
-  const result = await separateSong(songId, progress, { mode: 'six', persist: false, signal, ...(decoded ? { decode: async () => decoded } : {}) });
-  setSessionStems(songId, result.record);
-  return { stems: result.record };
+  try {
+    const audio = decoded;
+    const result = await separateSong(songId, progress, { mode: 'six', persist: false, signal, ...(audio ? { decode: async () => audio } : {}) });
+    setSessionStems(songId, result.record);
+    return { stems: result.record };
+  } catch (error) {
+    signal?.throwIfAborted();
+    console.warn('As 6 faixas não rodaram; tentando 4 faixas (modo leve)', error);
+    rememberSixTracksFailed(true);
+    // The decoded audio went to the failed worker: the light separation decodes its own copy.
+    decoded = undefined;
+    return light('As 6 faixas não rodaram nesta placa de vídeo: separado em 4 faixas (modo leve).');
+  }
 };
 
 /** Keep bass/inversions and unclassified harmony; decode one compressed track at a time. */

@@ -7,7 +7,7 @@ import { isRunning } from './jobs.ts';
 import { getSessionStems, retainSessionStems, setSessionStems } from './sessionStems.ts';
 import { isMobileStudio } from './studioDevice.ts';
 import { type MixTrack, mixVolumes } from './mixer.ts';
-import { type SeparationProgress, deleteStemSet, listStemSets, selectStemSet, separateSong } from './stems.ts';
+import { type SeparationProgress, deleteStemSet, listStemSets, selectStemSet, separateSong, rememberSixTracksFailed } from './stems.ts';
 
 const DEFAULT_MIX = (names: string[]): MixTrack[] => names.map((name) => ({ name, volume: 1, muted: false, solo: false }));
 
@@ -75,11 +75,14 @@ export const useStems = (songId: string, originalUrl?: string, autoMix = false) 
       try {
         const result = await separateSong(songId, (p) => setProgress({ ...p, mode }), { mode, signal: controller.signal, persist: false });
         if (controller.signal.aborted) return;
+        // A 6-track run that worked by hand: the automatic separation may use them again on this device.
+        if (mode === 'six') rememberSixTracksFailed(false);
         setSessionStems(songId, result.persisted ? undefined : result.record);
         await load();
       } catch (e) {
         if (e instanceof DOMException && e.name === 'AbortError') return;
         console.error('Separação de faixas falhou', e);
+        if (mode === 'six') rememberSixTracksFailed(true);
         setError(e instanceof Error ? e.message : 'A separação falhou.');
       } finally {
         abort.current = null;

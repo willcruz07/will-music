@@ -10,7 +10,7 @@ import { transposeKey } from '../lib/transpose.ts';
 import { applyThemePref, paintBrowserBar } from '../lib/theme.ts';
 import { useWakeLock } from '../lib/wakeLock.ts';
 import { parseChordPro } from '../lib/chart.ts';
-import { ChartDisplaySelect } from '../components/ChartDisplaySelect.tsx';
+import { ChartColumnsToggle, ChartDisplaySelect, useChartColumns } from '../components/ChartDisplaySelect.tsx';
 import type { ChartDisplay } from '../lib/chartDisplay.ts';
 
 const FONT_KEY = 'wm-stage-font';
@@ -47,6 +47,7 @@ export const Stage = ({ mode = 'list' }: { mode?: 'list' | 'song' | 'shared' }) 
   const [pos, setPos] = useState(0);
   const [fontSize, setFontSize] = useState(readFont);
   const [display, setDisplay] = useState(readDisplay);
+  const [columns, setColumns] = useChartColumns();
   const changeDisplay = (value: ChartDisplay) => {
     setDisplay(value);
     try { localStorage.setItem(DISPLAY_KEY, value); } catch { /* the choice still applies for this visit */ }
@@ -236,9 +237,9 @@ export const Stage = ({ mode = 'list' }: { mode?: 'list' | 'song' | 'shared' }) 
         {shared && <p className="mb-4 text-xs text-muted-foreground">{shared.name} · {shared.ownerName} · versão {shared.version}</p>}
         {setlist && <p className="mb-4 text-xs text-muted-foreground">{setlist.name}{entry.song.artist ? ` · ${entry.song.artist}` : ''}</p>}
         {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
-        {entry.chart && <ChartDisplaySelect value={display} onChange={changeDisplay} className="mb-4 max-w-full overflow-x-auto" />}
+        {entry.chart && <div className="mb-4 flex flex-wrap items-center gap-2"><ChartDisplaySelect value={display} onChange={changeDisplay} className="max-w-full overflow-x-auto" /><ChartColumnsToggle value={columns} onChange={setColumns} /></div>}
         {entry.chart ? (
-          <ChartView display={display} chordPro={entry.chart.chordPro} transpose={transpose} preferFlats={false} spellKey={shownKey} fontSize={fontSize} />
+          <ChartView display={display} columns={columns} chordPro={entry.chart.chordPro} transpose={transpose} preferFlats={false} spellKey={shownKey} fontSize={fontSize} />
         ) : (
           <p className="text-xl text-muted-foreground">Esta música ainda não tem cifra.</p>
         )}
