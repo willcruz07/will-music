@@ -160,6 +160,31 @@ export const listCatalogStyles = async (cursor: string | null = null): Promise<S
   return result;
 };
 
+const STYLES_KEY = 'wm-catalog-styles';
+const STYLES_TTL = 24 * 60 * 60 * 1000;
+/**
+ * Every value of the `style` field in the catalog, exactly as stored (the genre filter matches it with ==), sorted.
+ * Kept on the device for a day: each distinct style costs one read, so the list is not rebuilt on every visit.
+ */
+export const listAllCatalogStyles = async (): Promise<string[]> => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STYLES_KEY) ?? 'null') as { at: number; items: string[] } | null;
+    if (saved && Date.now() - saved.at < STYLES_TTL && Array.isArray(saved.items) && saved.items.length) return saved.items;
+  } catch { /* rebuilt below */ }
+  const all: string[] = [];
+  let cursor: string | null = null;
+  // shortcut: at most 10 pages (120 styles); raise it if the catalog ever has more distinct genres.
+  for (let page = 0; page < 10; page++) {
+    const result = await listCatalogStyles(cursor);
+    all.push(...result.items);
+    if (!result.more) break;
+    cursor = result.cursor;
+  }
+  const items = [...new Set(all)].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+  try { localStorage.setItem(STYLES_KEY, JSON.stringify({ at: Date.now(), items })); } catch { /* still used for this visit */ }
+  return items;
+};
+
 export const getCatalogArtist = async (id: string): Promise<CatalogArtist> => {
   const cached = artists.get(id);
   if (cached && (cached.until > Date.now() || !navigator.onLine)) return cached.value;

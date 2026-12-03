@@ -9,8 +9,7 @@ import { rovingKeys } from '../lib/a11y.ts';
 import { Button } from '../ui/Button.tsx';
 import { CatalogArtistPhoto } from './CatalogArtistPhoto.tsx';
 import { CatalogFiltersSheet } from './CatalogFiltersSheet.tsx';
-import { SheetSelect } from '../ui/SheetSelect.tsx';
-import { MUSICAL_STYLES } from '../lib/musicianProfile.ts';
+import { ScrollStrip } from './ScrollStrip.tsx';
 import { useCardReveal } from '../lib/useCardReveal.ts';
 
 export const CatalogBrowser = ({ artist }: { artist?: CatalogArtist }) => {
@@ -25,6 +24,15 @@ export const CatalogBrowser = ({ artist }: { artist?: CatalogArtist }) => {
   const filters: CatalogFilters = { letter, style, descending };
   const [search, setSearch] = useState(term);
   const [filterOpen, setFilterOpen] = useState(false);
+  // Genres as stored in the catalog's `style` field, so the filter always finds the charts.
+  const [genres, setGenres] = useState<string[]>([]);
+  useEffect(() => {
+    if (!online) return;
+    let active = true;
+    void import('../lib/cloud/catalog.ts').then(api => api.listAllCatalogStyles()).then(items => { if (active) setGenres(items); })
+      .catch(error => console.warn('Gêneros do catálogo indisponíveis', error));
+    return () => { active = false; };
+  }, [online]);
   const [items, setItems] = useState<CatalogChart[]>([]);
   const [page, setPage] = useState<CatalogPage | null>(null);
   const [artistItems, setArtistItems] = useState<CatalogArtist[]>([]);
@@ -112,9 +120,14 @@ export const CatalogBrowser = ({ artist }: { artist?: CatalogArtist }) => {
         <Button variant="outline" aria-label={hasFilters ? `Filtros: ${filterLabels.join(', ')}` : 'Filtros'} title={hasFilters ? filterLabels.join(' · ') : 'Filtrar catálogo'} aria-haspopup="dialog" aria-expanded={filterOpen} className={`max-w-[48%] shrink-0 gap-1.5 px-3 ${hasFilters ? 'border-primary text-chord' : ''}`} onClick={() => setFilterOpen(true)}><SlidersHorizontal className="size-4 shrink-0" /><span className="truncate">{hasFilters ? filterLabels.join(' · ') : 'Filtros'}</span></Button>
       </div>
       {/* Genre: always "Todos" until chosen; the same style filter as the sheet, with the app's standard list. */}
-      <SheetSelect label="Gênero musical" title="Gênero musical" value={style} onChange={(value) => applyFilters({ ...filters, style: value })} className="mt-2 min-h-11 w-full rounded-xl"
-        renderValue={(option) => <><span className="text-muted-foreground">Gênero: </span>{option?.label ?? style}</>}
-        options={[{ value: '', label: 'Todos' }, ...[...new Set([...MUSICAL_STYLES, ...(style ? [style] : [])])].map((name) => ({ value: name, label: name }))]} />
+      <ScrollStrip role="radiogroup" label="Gênero musical" selected={style} onKeyDown={rovingKeys} className="mt-2" innerClassName="gap-1.5">
+        {['', ...new Set([...genres, ...(style ? [style] : [])])].map((name) => (
+          <button key={name || 'todos'} type="button" role="radio" aria-checked={style === name} tabIndex={style === name ? 0 : -1} onClick={() => applyFilters({ ...filters, style: name })}
+            className={`min-h-9 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm ${style === name ? 'border-primary bg-primary/15 font-semibold text-chord' : 'border-border bg-surface text-muted-foreground hover:bg-muted'}`}>
+            {name.trim() || 'Todos'}
+          </button>
+        ))}
+      </ScrollStrip>
       {hasFilters && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-words text-xs text-chord">{filterLabels.join(' · ')}</span><button className="inline-flex min-h-9 items-center gap-1 text-xs text-muted-foreground" onClick={() => applyFilters({})}><X className="size-3" />Limpar filtros</button></div>}
     </div>
     {!online && <p role="status" className="mt-3 flex gap-2 text-sm text-muted-foreground"><CloudOff className="size-4 shrink-0" /> Você está offline. Abra suas cifras salvas na biblioteca.</p>}
