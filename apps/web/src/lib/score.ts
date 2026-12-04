@@ -31,7 +31,7 @@ export type ScoreProgress = { stage: 'decode' | 'models' | 'notes'; done: number
 export type ScoreType = 'melody' | 'guitar' | 'keys' | 'drums' | 'choir' | 'bass' | 'other';
 export const SCORE_TYPES: { type: ScoreType; label: string; hint: string }[] = [
   // One score per separated track, written the way that instrument reads (the choir is a second way to write the voice).
-  { type: 'melody', label: 'Voz', hint: 'A linha da voz com a cifra por cima.' },
+  { type: 'melody', label: 'Voz', hint: 'A linha da voz com a cifra por cima. Escolha o instrumento se a melodia for tocada (sax, trompete…).' },
   { type: 'drums', label: 'Bateria', hint: 'Bumbo, caixa e chimbal. Precisa da faixa de bateria separada.' },
   { type: 'bass', label: 'Baixo', hint: 'A linha do baixo em clave de fá, com a cifra por cima.' },
   { type: 'guitar', label: 'Violão / Guitarra', hint: 'A linha do violão ou da guitarra em pauta e tablatura, com as casas de cada nota.' },
@@ -112,16 +112,17 @@ export const buildScoreXml = (
   song: Pick<Song, 'title' | 'artist'>,
   analysis: AnalysisLike,
   score: ScoreRecord | undefined,
-  extra: { lyrics?: readonly { time: number; text: string }[]; instrument?: InstrumentId } = {},
+  extra: { lyrics?: readonly { time: number; text: string }[] } & LineLook = {},
 ): string | null => {
   if (score?.documents?.[type]) return score.documents[type]!;
   if (!score || !hasScoreType(score, type)) return null;
-  if (type === 'other') {
-    const written = forInstrument(score.other!.notes, analysis, extra.instrument);
-    return buildSongScore(song, written.analysis, { ...score, notes: written.notes }, { tab: false, clef: written.clef });
+  if (isLinePart(type)) {
+    const written = writtenLine(type, analysis, score, extra);
+    // The bass stays in bass clef; the voice keeps the treble clef unless an instrument is chosen.
+    const clef = type === 'bass' ? 'bass' : type === 'other' || extra.instrument ? written.clef : undefined;
+    return buildSongScore(song, written.analysis, { ...score, notes: written.notes }, { tab: false, clef });
   }
-  if (type === 'bass') return buildSongScore(song, analysis, { ...score, notes: score.bass!.notes }, { tab: false, clef: 'bass' });
-  if (type === 'melody' || type === 'guitar') return buildSongScore(song, analysis, type === 'guitar' && score.guitar ? { ...score, notes: score.guitar.notes } : score, { tab: type === 'guitar' });
+  if (type === 'guitar') return buildSongScore(song, analysis, score.guitar ? { ...score, notes: score.guitar.notes } : score, { tab: true });
   const grid = scoreGrid(type, analysis, score)!;
   const bpm = grid.bpm;
   if (type === 'choir') {
@@ -162,7 +163,7 @@ export const decodeMono = async (blob: Blob, rate: number): Promise<Float32Array
   return out;
 };
 
-export const runWorker = (pcm: Float32Array, poly: boolean, onProgress: (p: ScoreProgress) => void, signal?: AbortSignal): Promise<{ notes: NoteEvent[]; model: string }> =>
+export const runWorker = (pcm: Float32Array, poly: boolean, onProgress: (p: ScoreProgress) => void, signal?: AbortSignal, sensitivity = 0): Promise<{ notes: NoteEvent[]; model: string }> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException('Cancelado', 'AbortError')); return; }
     const worker = new Worker(new URL('../worker/transcription.worker.ts', import.meta.url), { type: 'module' });
@@ -180,7 +181,7 @@ export const runWorker = (pcm: Float32Array, poly: boolean, onProgress: (p: Scor
       cleanup();
       reject(new Error(e.message || 'A transcrição das notas falhou.'));
     };
-    const request: TranscriptionRequest = { type: 'transcribe', pcm, poly };
+    const request: TranscriptionRequest = { type: 'transcribe', pcm, poly, sensitivity };
     try { worker.postMessage(request, [pcm.buffer]); } catch (error) { cleanup(); reject(error); }
   });
 
@@ -303,8 +304,11 @@ export const downloadText = (text: string, fileName: string, type: string): void
 };
 
 /** What the score synth plays for a type: the part on screen, at the real times heard in the song. */
-export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart> = new Set(VOICE_PARTS)) =>
-  type === 'keys' || type === 'other'
+export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart> = new Set(VOICE_PARTS), look?: LineLook) =>
+  look && score && isLinePart(type) && hasScoreType(score, type)
+    // What the written part sounds like: the instrument's real pitch after the range fit and the octave move.
+    ? toSynthEvents({ notes: writtenLine(type, undefined, score, look).notes.map((n) => ({ ...n, pitch: n.pitch - (type === 'bass' ? 0 : writtenOffset(look.instrument)) })) })
+    : type === 'keys' || type === 'other'
     ? toSynthEvents({ notes: type === 'other' ? score?.other?.notes : score?.piano?.notes })
     : type === 'bass'
     ? toSynthEvents({ notes: score?.bass?.notes })
@@ -327,13 +331,35 @@ const shiftChord = (raw: string, semitones: number): string => {
 };
 
 /**
+ * Puts a line inside an instrument's written range: first the whole line moves by octaves to where most notes
+ * fit (the melody keeps its shape), then each note still outside moves by octaves to the nearest playable one.
+ */
+export const fitRange = (notes: readonly NoteEvent[], [low, high]: readonly [number, number]): NoteEvent[] => {
+  let best = 0;
+  let bestInside = -1;
+  for (const k of [0, 1, -1, 2, -2, 3, -3]) {
+    const inside = notes.filter((n) => n.pitch + 12 * k >= low && n.pitch + 12 * k <= high).length;
+    if (inside > bestInside) { best = k; bestInside = inside; }
+  }
+  return notes.map((n) => {
+    let pitch = n.pitch + 12 * best;
+    while (pitch < low) pitch += 12;
+    while (pitch > high) pitch -= 12;
+    return pitch === n.pitch ? n : { ...n, pitch };
+  });
+};
+
+/**
  * One melodic part written for an instrument: a transposing one (sax, trumpet, clarinet, horn) gets the notes, the
  * key and the chord names it reads; with no instrument the part stays in concert pitch. The clef is the
  * instrument's, or follows the notes (bass clef for a low line).
  */
-export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLike, id: InstrumentId | undefined) => {
+export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLike, id: InstrumentId | undefined, octave = 0) => {
   const offset = writtenOffset(id);
-  const written = offset ? notes.map((n) => ({ ...n, pitch: n.pitch + offset })) : [...notes];
+  const shifted = offset ? notes.map((n) => ({ ...n, pitch: n.pitch + offset })) : [...notes];
+  const fitted = id ? fitRange(shifted, INSTRUMENTS[id].range) : shifted;
+  // The reader's own octave choice comes after the automatic fit, so it is never undone.
+  const written = octave ? fitted.map((n) => ({ ...n, pitch: n.pitch + 12 * octave })) : fitted;
   const sorted = written.map((n) => n.pitch).sort((a, b) => a - b);
   const clef: 'treble' | 'bass' = id ? (INSTRUMENTS[id].clef === 'bass' ? 'bass' : 'treble') : (sorted[sorted.length >> 1] ?? 60) < 55 ? 'bass' : 'treble';
   if (!offset || !analysis) return { notes: written, analysis, clef };
@@ -346,3 +372,10 @@ export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLik
     clef,
   };
 };
+
+/** How a single-line part is written: for which instrument (none = real pitch) and moved by how many octaves. */
+export type LineLook = { instrument?: InstrumentId; octave?: number };
+/** Single-line parts that can move by octaves; the voice and "Outros" can also be written for an instrument. */
+export const isLinePart = (type: ScoreType): type is 'melody' | 'bass' | 'other' => type === 'melody' || type === 'bass' || type === 'other';
+export const writtenLine = (type: 'melody' | 'bass' | 'other', analysis: AnalysisLike, score: ScoreRecord, look: LineLook) =>
+  forInstrument(type === 'melody' ? score.notes : score[type]?.notes ?? [], analysis, type === 'bass' ? undefined : look.instrument, look.octave);

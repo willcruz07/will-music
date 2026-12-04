@@ -3,7 +3,8 @@ import { db, now, type Song, type ScoreRecord, type StemsRecord } from './db.ts'
 import { decodeMono, runWorker, safeBpm, SCORE_TYPES, type ScoreProgress, type ScoreType } from './score.ts';
 
 export type StudioScore = ScoreRecord & { vocalNotes?: NoteEvent[] };
-type Deps = { decode?: typeof decodeMono; run?: typeof runWorker };
+/** `sensitivity`: 0 (only clear notes) to 4 (catches the most notes); `fresh`: listen again instead of reusing the voice notes. */
+type Deps = { decode?: typeof decodeMono; run?: typeof runWorker; sensitivity?: number; fresh?: boolean };
 const abortIfNeeded = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError'); };
 /** The separated track each score is written from. */
 export const SCORE_TRACKS: Record<ScoreType, string[]> = { melody: ['lead', 'vocals'], choir: ['lead', 'vocals'], drums: ['drums'], bass: ['bass'], guitar: ['guitar'], keys: ['piano'], other: ['other'] };
@@ -30,13 +31,13 @@ export const generateStudioScore = async (
     return { ...base, bpm: previous?.bpm ?? safeBpm(song.tempo, hits.map(h => ({ start: h.time }))), drums: { hits } };
   }
   const vocal = type === 'melody' || type === 'choir';
-  let notes = vocal ? previous?.vocalNotes : undefined;
+  let notes = vocal && !deps.fresh ? previous?.vocalNotes : undefined;
   let model = base.model;
   if (!notes) {
     const pcm = await decode(pick.blob, BASIC_PITCH.SAMPLE_RATE);
     abortIfNeeded(signal);
     // Every note for the voice (choir) and the piano; one line for guitar, bass and the rest of the band.
-    const result = await (deps.run ?? runWorker)(pcm, type !== 'guitar' && type !== 'bass' && type !== 'other', onProgress, signal);
+    const result = await (deps.run ?? runWorker)(pcm, type !== 'guitar' && type !== 'bass' && type !== 'other', onProgress, signal, deps.sensitivity);
     notes = result.notes; model = result.model;
   }
   abortIfNeeded(signal);

@@ -6,7 +6,8 @@
 import { type ChordSegment, type DrumHit, type Grid, type KeyResult, chordsToHarmony, keyFifths, type NoteEvent, tickAt, toDisplayLabel } from '@will-music/engine';
 import type { ScoreRecord, Song } from '../db.ts';
 import { scoreGrid } from '../score.ts';
-import { createSheet, type NewSheetInput, type Pitch, type Sheet, type SheetEvent, spellMidi, splitTicks } from './model.ts';
+import type { InstrumentId } from './instruments.ts';
+import { type Clef, createSheet, type NewSheetInput, type Pitch, type Sheet, type SheetEvent, spellMidi, splitTicks } from './model.ts';
 import { normalize } from './edit.ts';
 
 export type EditableType = 'melody' | 'keys' | 'drums';
@@ -133,7 +134,7 @@ export const recordingToSheet = (input: Omit<NewSheetInput, 'measures' | 'timeSi
   return normalize(sheet);
 };
 
-export const scoreToSheet = (type: EditableType, song: Pick<Song, 'id' | 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, range: { from: number; to: number }, author: string): Sheet => {
+export const scoreToSheet = (type: EditableType, song: Pick<Song, 'id' | 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, range: { from: number; to: number }, author: string, written: { instrument?: InstrumentId; clef?: Clef } = {}): Sheet => {
   const grid = scoreGrid(type, analysis, score);
   const items = itemsFor(type, analysis, score);
   if (!grid || !items?.length) throw new Error('Esta parte ainda não tem notas para editar.');
@@ -145,7 +146,7 @@ export const scoreToSheet = (type: EditableType, song: Pick<Song, 'id' | 'title'
   const label = type === 'keys' ? 'teclado' : type === 'drums' ? 'bateria' : 'melodia';
   const sheet = createSheet({
     title: `${song.title} (${label}, compassos ${range.from}–${range.from + bars - 1})`, author, staffType, sound: type === 'drums' ? 'drums' : type === 'keys' ? 'piano' : 'melody',
-    keyFifths: keyFifths(analysis?.key), timeSignature: { beats: 4, unit: 4 }, tempo: Math.round(grid.bpm), measures: bars, songId: song.id,
+    keyFifths: keyFifths(analysis?.key), timeSignature: { beats: 4, unit: 4 }, tempo: Math.round(grid.bpm), measures: bars, songId: song.id, ...written,
   });
   fillStaves(sheet, items, fromBar, bars, chordAt);
   return normalize(sheet);

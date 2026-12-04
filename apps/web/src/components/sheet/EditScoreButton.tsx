@@ -4,21 +4,25 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAccount } from '../../lib/account.ts';
 import type { ScoreRecord, Song } from '../../lib/db.ts';
-import type { ScoreType } from '../../lib/score.ts';
+import { type LineLook, type ScoreType, writtenLine } from '../../lib/score.ts';
 import { BottomSheet } from '../../ui/BottomSheet.tsx';
 import { Button } from '../../ui/Button.tsx';
 
 const EDITABLE: Partial<Record<ScoreType, 'melody' | 'keys' | 'drums'>> = { melody: 'melody', keys: 'keys', drums: 'drums' };
 
 /** "Editar" for an AI-made part: asks for the span of measures and opens it in the score editor. */
-export const EditScoreButton = ({ type, song, analysis, score }: { type: ScoreType; song: Pick<Song, 'id' | 'title' | 'artist'>; analysis?: { key: KeyResult; chords: ChordSegment[] }; score?: ScoreRecord }) => {
+/** `look`: the voice as shown in the studio (for an instrument, moved by octaves), so the editor opens the same notes. */
+export const EditScoreButton = ({ type, song, analysis: heard, score: stored, look }: { type: ScoreType; song: Pick<Song, 'id' | 'title' | 'artist'>; analysis?: { key: KeyResult; chords: ChordSegment[] }; score?: ScoreRecord; look?: LineLook }) => {
   const navigate = useNavigate();
   const { user } = useAccount();
   const editable = EDITABLE[type];
   const [range, setRange] = useState<{ from: number; to: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!editable || !score) return null;
+  if (!editable || !stored) return null;
+  const line = editable === 'melody' && (look?.instrument || look?.octave) ? writtenLine('melody', heard, stored, look) : null;
+  const score = line ? { ...stored, notes: line.notes } : stored;
+  const analysis = line ? line.analysis : heard;
   const open = () => {
     setError(null);
     void import('../../lib/sheet/fromScore.ts').then((m) => {
@@ -31,7 +35,7 @@ export const EditScoreButton = ({ type, song, analysis, score }: { type: ScoreTy
     setBusy(true);
     void import('../../lib/sheet/fromScore.ts')
       .then((m) => {
-        const sheet = m.scoreToSheet(editable, song, analysis, score, range, user?.name ?? '');
+        const sheet = m.scoreToSheet(editable, song, analysis, score, range, user?.name ?? '', look?.instrument ? { instrument: look.instrument, clef: line!.clef } : {});
         navigate(`/partitura/${sheet.id}`, { state: { draft: sheet } });
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Não foi possível abrir no editor.'))
