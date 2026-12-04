@@ -31,13 +31,14 @@ const SENSITIVITY = [
   ['Máxima', 'Pega o máximo de notas, até as bem fracas e curtinhas. Espere várias notas a mais para apagar.'],
 ] as const;
 
-export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, onBusyChange }: {
-  song: Song; analysis?: Analysis; chart?: Chart; tracks?: StemsRecord['tracks']; active: boolean; waiting: boolean; onBusyChange?: (busy: boolean) => void;
+export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, onBusyChange, onGoToChords }: {
+  song: Song; analysis?: Analysis; chart?: Chart; tracks?: StemsRecord['tracks']; active: boolean; waiting: boolean; onBusyChange?: (busy: boolean) => void; onGoToChords?: () => void;
 }) => {
   const [type, setType] = useState<ScoreType>('melody');
   // Per part: who reads it (real pitch by default, or a transposing instrument) and the octave move.
   const [looks, setLooks] = useState<Partial<Record<ScoreType, LineLook>>>({});
   const look = looks[type] ?? {};
+  const hasChords = !!analysis?.chords.some(c => c.raw !== 'N' && c.raw !== 'X');
   const setLook = (patch: LineLook) => setLooks(all => ({ ...all, [type]: { ...all[type], ...patch } }));
   const [score, setScore] = useState<StudioScore>();
   const [progress, setProgress] = useState<ScoreProgress | null>(null);
@@ -63,7 +64,7 @@ export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, o
   const cursor = useRef<ScoreCursor | null>(null);
   const noSong = useRef<PlayerControls | null>(null);
   const scorePlayer = useRef<ScorePlayerHandle | null>(null);
-  const events = useMemo(() => scoreSynthEvents(type, score, undefined, looks[type]), [type, score, looks]);
+  const events = useMemo(() => scoreSynthEvents(type, score, undefined, looks[type] ?? {}, analysis), [type, score, looks, analysis]);
   const grid = useMemo(() => (score ? scoreGrid(type, analysis, score) : null), [type, analysis, score]);
   const skipTicks = useMemo(() => (xml ? skipTicksOf(xml) : 0), [xml]);
   const readyCount = Object.keys(documents).length;
@@ -108,6 +109,10 @@ export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, o
         <input id="score-sensitivity" type="range" min={0} max={4} step={1} value={sensitivity} aria-valuetext={SENSITIVITY[sensitivity]![0]} onChange={e => setSensitivity(Number(e.target.value))} className="mt-2 w-full accent-[var(--primary)]" />
         <span className="mt-1 block text-xs text-muted-foreground">{SENSITIVITY[sensitivity]![1]}</span>
       </div>}
+      {!hasChords && !progress && type !== 'drums' && <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm">
+          <p>Processe os acordes para a partitura ganhar o tom da música e a cifra em cada compasso{isLinePart(type) ? ', e para as notas se encaixarem no tom' : ''}.</p>
+          {onGoToChords && <Button className="mt-2" variant="outline" onClick={onGoToChords}>Ir para Acordes</Button>}
+        </div>}
       {error && <p className="mt-4 text-sm text-danger" role="alert">{error}</p>}
       {!ready && !progress && <ProcessCard className="mt-5" title={`Partitura de ${info.label.toLowerCase()}`} text="Escreve as notas a partir da faixa separada. Leva alguns minutos." action="Processar partitura" ready onClick={() => void generate()} />}
       {xml && score && <>
@@ -122,6 +127,10 @@ export const StudioScores = ({ song, analysis, chart, tracks, active, waiting, o
             <span className="min-w-16 text-center text-xs font-semibold tabular-nums" aria-live="polite">{look.octave ? `${look.octave > 0 ? '+' : '−'}${Math.abs(look.octave)} oitava` : 'Original'}</span>
             <button type="button" aria-label="Uma oitava acima" disabled={(look.octave ?? 0) >= 2} onClick={() => setLook({ octave: (look.octave ?? 0) + 1 })} className="inline-flex size-11 items-center justify-center disabled:opacity-40"><Plus className="size-4" /></button>
           </span>
+        </div>
+        <div className="flex w-full flex-wrap gap-2 font-normal" role="group" aria-label="Ajustes da escrita">
+          {([['snap', 'Encaixar no tom e nos acordes', look.snap !== false, !hasChords], ['clean', 'Leitura apurada', !!look.clean, false]] as const).map(([key, label, on, off]) => <button key={key} type="button" aria-pressed={on && !off} disabled={off} onClick={() => setLook({ [key]: !on })} className={`min-h-9 rounded-full border px-3 text-sm disabled:opacity-50 ${on && !off ? 'border-primary bg-primary/15 font-semibold text-chord' : 'border-border text-muted-foreground hover:bg-muted'}`}>{label}</button>)}
+          <span className="w-full text-xs text-muted-foreground">{hasChords ? 'Encaixar: nota fora do tom e do acorde vai para a nota certa mais próxima (meio tom). ' : ''}Leitura apurada: junta notas picadas, corrige saltos de oitava soltos e tira notas fantasmas.</span>
         </div>
         </div>}
         <div className="mt-4 flex flex-wrap gap-2">

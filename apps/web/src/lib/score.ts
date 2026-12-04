@@ -16,8 +16,10 @@ import {
   quantize,
   splitVoices,
   tickAt,
+  toDisplayLabel,
   VOICE_PARTS,
 } from '@will-music/engine';
+import { chordNotes } from './chordNotation.ts';
 import type { TranscriptionRequest, TranscriptionResponse } from '../worker/transcription.worker.ts';
 import { type ScoreRecord, type Song, db, now } from './db.ts';
 import { getStems } from './stems.ts';
@@ -67,11 +69,11 @@ type AnalysisLike = { key: KeyResult; chords: ChordSegment[] } | undefined;
 const usableChords = (analysis: AnalysisLike) => (analysis?.chords ?? []).filter((c) => c.raw !== 'N' && c.raw !== 'X');
 
 /** Builds the lead sheet (melody + chords, optionally guitar tab) from the stored melody. */
-export const buildSongScore = (song: Pick<Song, 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, opts: { tab: boolean; bpm?: number; clef?: 'treble' | 'bass' }): string => {
+export const buildSongScore = (song: Pick<Song, 'title' | 'artist'>, analysis: AnalysisLike, score: ScoreRecord, opts: { tab: boolean; bpm?: number; clef?: 'treble' | 'bass'; keyText?: string }): string => {
   const bpm = safeBpm(opts.bpm ?? score.bpm, score.notes);
   const chords = analysis?.chords ?? [];
   const grid = buildGrid(bpm, score.notes.map((n) => n.start), usableChords(analysis).map((c) => c.start));
-  return buildMusicXml({ title: song.title, artist: song.artist, bpm, key: analysis?.key, notes: quantize(score.notes, grid), harmonies: chordsToHarmony(chords, grid), tab: opts.tab, clef: opts.clef });
+  return buildMusicXml({ title: song.title, artist: song.artist, bpm, key: analysis?.key, notes: quantize(score.notes, grid), harmonies: chordsToHarmony(chords, grid), tab: opts.tab, clef: opts.clef, keyText: opts.keyText ?? keyText(analysis, analysis) });
 };
 
 /** Whether the stored score already has what a type needs. */
@@ -120,7 +122,7 @@ export const buildScoreXml = (
     const written = writtenLine(type, analysis, score, extra);
     // The bass stays in bass clef; the voice keeps the treble clef unless an instrument is chosen.
     const clef = type === 'bass' ? 'bass' : type === 'other' || extra.instrument ? written.clef : undefined;
-    return buildSongScore(song, written.analysis, { ...score, notes: written.notes }, { tab: false, clef });
+    return buildSongScore(song, written.analysis, { ...score, notes: written.notes }, { tab: false, clef, keyText: keyText(analysis, written.analysis) });
   }
   if (type === 'guitar') return buildSongScore(song, analysis, score.guitar ? { ...score, notes: score.guitar.notes } : score, { tab: true });
   const grid = scoreGrid(type, analysis, score)!;
@@ -304,10 +306,10 @@ export const downloadText = (text: string, fileName: string, type: string): void
 };
 
 /** What the score synth plays for a type: the part on screen, at the real times heard in the song. */
-export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart> = new Set(VOICE_PARTS), look?: LineLook) =>
+export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined, voices: ReadonlySet<VoicePart> = new Set(VOICE_PARTS), look?: LineLook, analysis?: AnalysisLike) =>
   look && score && isLinePart(type) && hasScoreType(score, type)
     // What the written part sounds like: the instrument's real pitch after the range fit and the octave move.
-    ? toSynthEvents({ notes: writtenLine(type, undefined, score, look).notes.map((n) => ({ ...n, pitch: n.pitch - (type === 'bass' ? 0 : writtenOffset(look.instrument)) })) })
+    ? toSynthEvents({ notes: writtenLine(type, analysis, score, look).notes.map((n) => ({ ...n, pitch: n.pitch - (type === 'bass' ? 0 : writtenOffset(look.instrument)) })) })
     : type === 'keys' || type === 'other'
     ? toSynthEvents({ notes: type === 'other' ? score?.other?.notes : score?.piano?.notes })
     : type === 'bass'
@@ -373,9 +375,69 @@ export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLik
   };
 };
 
-/** How a single-line part is written: for which instrument (none = real pitch) and moved by how many octaves. */
-export type LineLook = { instrument?: InstrumentId; octave?: number };
+/**
+ * How a single-line part is written: for which instrument (none = real pitch), moved by how many octaves,
+ * fitted to the key and chords (`snap`, on unless false) and cleaned up (`clean`, the "Leitura apurada").
+ */
+export type LineLook = { instrument?: InstrumentId; octave?: number; snap?: boolean; clean?: boolean };
 /** Single-line parts that can move by octaves; the voice and "Outros" can also be written for an instrument. */
 export const isLinePart = (type: ScoreType): type is 'melody' | 'bass' | 'other' => type === 'melody' || type === 'bass' || type === 'other';
 export const writtenLine = (type: 'melody' | 'bass' | 'other', analysis: AnalysisLike, score: ScoreRecord, look: LineLook) =>
-  forInstrument(type === 'melody' ? score.notes : score[type]?.notes ?? [], analysis, type === 'bass' ? undefined : look.instrument, look.octave);
+  forInstrument(lineNotes(type === 'melody' ? score.notes : score[type]?.notes ?? [], analysis, look), analysis, type === 'bass' ? undefined : look.instrument, look.octave);
+
+/** The heard line, optionally cleaned and fitted to the harmony, still at real pitch. */
+const lineNotes = (notes: readonly NoteEvent[], analysis: AnalysisLike, look: LineLook): readonly NoteEvent[] => {
+  const clean = look.clean ? cleanLine(notes) : notes;
+  return look.snap === false ? clean : fitHarmony(clean, analysis);
+};
+
+const keyName = (key: KeyResult) => `${key.root}${key.mode === 'minor' ? 'm' : ''}`;
+/** "Tom: D", or "Tom: D · na pauta: E" for a transposing instrument. */
+const keyText = (heard: AnalysisLike, written: AnalysisLike) =>
+  heard?.key ? `Tom: ${keyName(heard.key)}${written?.key && keyName(written.key) !== keyName(heard.key) ? ` · na pauta: ${keyName(written.key)}` : ''}` : undefined;
+
+const MAJOR_STEPS = [0, 2, 4, 5, 7, 9, 11];
+// Natural minor plus the raised 7th, so the leading tone of a minor key is not "corrected".
+const MINOR_STEPS = [0, 2, 3, 5, 7, 8, 10, 11];
+
+/**
+ * A note outside both the key and the chord sounding under it is almost always a detection slip of a semitone:
+ * it moves a semitone to a chord tone, or else to a note of the key. Notes in the key or in the chord stay.
+ */
+export const fitHarmony = (notes: readonly NoteEvent[], analysis: AnalysisLike): NoteEvent[] => {
+  const root = analysis?.key ? ROOT_PC[analysis.key.root] : undefined;
+  if (!analysis || root === undefined) return [...notes];
+  const scale = new Set((analysis.key.mode === 'minor' ? MINOR_STEPS : MAJOR_STEPS).map((s) => (root + s) % 12));
+  const chords = usableChords(analysis).map((c) => ({ ...c, tones: new Set(chordNotes(toDisplayLabel(c.raw)) ?? []) }));
+  return notes.map((n) => {
+    const tones = chords.find((c) => c.start <= n.start && n.start < c.end)?.tones ?? new Set<number>();
+    const pc = (p: number) => ((p % 12) + 12) % 12;
+    if (scale.has(pc(n.pitch)) || tones.has(pc(n.pitch))) return n;
+    const near = [n.pitch - 1, n.pitch + 1];
+    const pitch = near.find((p) => tones.has(pc(p))) ?? near.find((p) => scale.has(pc(p)));
+    return pitch === undefined ? n : { ...n, pitch };
+  });
+};
+
+/**
+ * "Leitura apurada": a same note cut in pieces becomes one, a lone note an octave away from both neighbours comes
+ * back to their octave (a common detection slip), and short quiet blips are dropped.
+ */
+export const cleanLine = (notes: readonly NoteEvent[]): NoteEvent[] => {
+  const sorted = [...notes].sort((a, b) => a.start - b.start);
+  const merged: NoteEvent[] = [];
+  for (const n of sorted) {
+    const prev = merged.at(-1);
+    if (prev && prev.pitch === n.pitch && n.start - prev.end < 0.08) merged[merged.length - 1] = { ...prev, end: Math.max(prev.end, n.end), velocity: Math.max(prev.velocity, n.velocity) };
+    else merged.push(n);
+  }
+  const fixed = merged.map((n, i) => {
+    const a = merged[i - 1]; const b = merged[i + 1];
+    if (!a || !b || Math.abs(a.pitch - b.pitch) > 7) return n;
+    const mid = (a.pitch + b.pitch) / 2;
+    const shift = n.pitch - mid >= 10 ? -12 : mid - n.pitch >= 10 ? 12 : 0;
+    return shift ? { ...n, pitch: n.pitch + shift } : n;
+  });
+  const mean = fixed.reduce((s, n) => s + n.velocity, 0) / Math.max(1, fixed.length);
+  return fixed.filter((n) => n.end - n.start >= 0.08 || n.velocity >= mean);
+};

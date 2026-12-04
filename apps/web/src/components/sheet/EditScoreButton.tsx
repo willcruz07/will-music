@@ -20,7 +20,7 @@ export const EditScoreButton = ({ type, song, analysis: heard, score: stored, lo
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!editable || !stored) return null;
-  const line = editable === 'melody' && (look?.instrument || look?.octave) ? writtenLine('melody', heard, stored, look) : null;
+  const line = editable === 'melody' && look ? writtenLine('melody', heard, stored, look) : null;
   const score = line ? { ...stored, notes: line.notes } : stored;
   const analysis = line ? line.analysis : heard;
   const open = () => {

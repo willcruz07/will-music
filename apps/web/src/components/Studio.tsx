@@ -178,7 +178,7 @@ export const Studio = (props: Props) => {
       </section>
       <section id="studio-scores" role="tabpanel" aria-labelledby="studio-tab-scores" hidden={tab !== 'scores'}>
         {mobile && <MobileNotice text="A geração de partituras depende das faixas separadas e também pode exigir muita memória. Recomendamos gerar no computador. Partituras já salvas podem ser abertas na biblioteca." />}
-        <StudioScores song={song} chart={chart} analysis={analysis} tracks={stems.tracks} active={tab === 'scores'} waiting={tracksLoading || !!stems.progress} onBusyChange={props.onScoreBusyChange} />
+        <StudioScores song={song} chart={chart} analysis={analysis} tracks={stems.tracks} active={tab === 'scores'} waiting={tracksLoading || !!stems.progress} onBusyChange={props.onScoreBusyChange} onGoToChords={() => setTab('chords')} />
       </section>
     </div>
     <nav className="studio-tabs" aria-label="Estúdio"><div role="tablist" aria-label="Abas do Estúdio" onKeyDown={rovingKeys} className="glass-strong flex w-full max-w-lg gap-1 rounded-2xl border border-border p-2 shadow-lg">{TABS.map(({ id, label, icon: Icon }) => <button key={id} id={`studio-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`studio-${id}`} onClick={() => setTab(id)} className={`relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-xs sm:flex-row sm:gap-2 sm:px-2 sm:text-sm ${tab === id ? 'bg-primary/20 font-semibold text-chord' : 'text-muted-foreground hover:bg-muted'}`}><StudioTabIcon icon={Icon} activity={activityOf(id)} /><span className="truncate">{label}</span>{activityOf(id).status !== 'idle' && <span className="sr-only">: {ACTIVITY_WORD[activityOf(id).status]}</span>}</button>)}</div></nav>

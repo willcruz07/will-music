@@ -13,6 +13,8 @@ export type LeadSheetInput = {
   tab: boolean;
   /** Bass clef for low parts (the bass line); treble by default. */
   clef?: 'treble' | 'bass';
+  /** Shown above the first bar, e.g. "Tom: D · na pauta: E". */
+  keyText?: string;
 };
 
 const PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
@@ -118,9 +120,15 @@ export const buildMusicXml = (raw: LeadSheetInput): string => {
   const cuts = new Set<number>([...Array.from({ length: bars }, (_, i) => i * TICKS_PER_BAR), ...input.harmonies.map((h) => h.tick)]);
   const pieces = timeline(input.notes, cuts, total);
   const harmonyAt = new Map(input.harmonies.map((h) => [h.tick, h.raw]));
+  // The chord sounding at each bar line is written again there, so every measure shows its chord.
+  for (let bar = 1, current: string | undefined; bar < bars; bar++) {
+    const tick = bar * TICKS_PER_BAR;
+    current = [...input.harmonies].reverse().find((h) => h.tick < tick)?.raw ?? current;
+    if (current && !harmonyAt.has(tick)) harmonyAt.set(tick, current);
+  }
   const frets = input.tab ? assignFrets(input.notes.map((n) => n.pitch)) : [];
   const keyXml = `<key><fifths>${fifths}</fifths><mode>${input.key?.mode ?? 'major'}</mode></key><time><beats>4</beats><beat-type>4</beat-type></time>`;
-  const tempo = `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${input.bpm}</per-minute></metronome></direction-type><sound tempo="${input.bpm}"/></direction>`;
+  const tempo = `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${input.bpm}</per-minute></metronome></direction-type><sound tempo="${input.bpm}"/></direction>${input.keyText ? `<direction placement="above"><direction-type><words>${escape(input.keyText)}</words></direction-type></direction>` : ''}`;
   const tuning = [...STANDARD_TUNING].reverse().map((midi, i) => {
     const [step, alter] = spell(midi, false);
     return `<staff-tuning line="${i + 1}"><tuning-step>${step}</tuning-step>${alterXml(alter, 'tuning-alter')}<tuning-octave>${Math.floor(midi / 12) - 1}</tuning-octave></staff-tuning>`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildScoreXml, fitRange, forInstrument, scoreSynthEvents, writtenLine } from '../src/lib/score.ts';
+import { buildScoreXml, cleanLine, fitHarmony, fitRange, forInstrument, scoreSynthEvents, writtenLine } from '../src/lib/score.ts';
 
 const key = (root: string, mode: 'major' | 'minor') => ({ root, mode, label: `${root} ${mode}`, index: 0, margin: 0 });
 const note = (pitch: number) => ({ pitch, start: 0, end: 1, velocity: 1 });
@@ -54,5 +54,24 @@ describe('editing the voice written for an instrument', () => {
     expect(sheet.instrument).toBe('trompete');
     expect(sheet.keyFifths).toBe(4); // D major sounds, E major written
     expect(JSON.stringify(sheet.staves[0]!.measures[0]!.events)).toContain('"step":"E"');
+  });
+});
+
+describe('fitting the line to the harmony', () => {
+  const analysis = { key: key('C', 'major'), chords: [{ start: 0, end: 2, raw: 'A:min', label: 'Am' }, { start: 2, end: 4, raw: 'E:7', label: 'E7' }] };
+  const at = (pitch: number, start: number) => ({ pitch, start, end: start + 0.5, velocity: 1 });
+  it('moves a note outside key and chord a semitone, preferring a chord tone; keeps chord tones', () => {
+    const out = fitHarmony([at(61, 0), at(68, 2), at(70, 0)], analysis);
+    expect(out.map((n) => n.pitch)).toEqual([60, 68, 69]); // C# → C, G# fits E7, Bb → A (chord tone of Am)
+  });
+  it('cleans split notes, lone octave slips and quiet blips', () => {
+    const notes = [at(60, 0), { ...at(60, 0.55), end: 1 }, at(74, 1.1), at(62, 1.7), { pitch: 65, start: 2.3, end: 2.33, velocity: 0.1 }, at(64, 2.5)];
+    expect(cleanLine(notes).map((n) => [n.pitch, n.start])).toEqual([[60, 0], [62, 1.1], [62, 1.7], [64, 2.5]]);
+  });
+  it('writes the key and repeats the chord on every bar', () => {
+    const score = { notes: [], other: { notes: [at(60, 0), at(62, 7)] }, bpm: 120 } as unknown as Parameters<typeof writtenLine>[2];
+    const xml = buildScoreXml('other', { title: 'a', artist: '' }, { key: key('D', 'major'), chords: [{ start: 0, end: 8, raw: 'D:maj', label: 'D' }] }, score, { instrument: 'trompete' })!;
+    expect(xml).toContain('<words>Tom: D · na pauta: E</words>');
+    expect(xml.match(/<harmony/g)!.length).toBeGreaterThanOrEqual(4);
   });
 });
