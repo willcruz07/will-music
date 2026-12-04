@@ -321,16 +321,9 @@ export const scoreSynthEvents = (type: ScoreType, score: ScoreRecord | undefined
         : toSynthEvents({ notes: type === 'guitar' ? score?.guitar?.notes ?? score?.notes : score?.notes });
 
 const ROOT_PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
-const ROOT_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 // Tonic of the major and of the minor key for each number of fifths (-7 to 7).
 const MAJOR_BY_FIFTHS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const MINOR_BY_FIFTHS = ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'];
-/** A chord label from the analysis ("A:min7") moved by some semitones; the quality and the bass degree stay. */
-const shiftChord = (raw: string, semitones: number): string => {
-  const [root = '', ...rest] = raw.split(':');
-  const pc = ROOT_PC[root];
-  return pc === undefined ? raw : [ROOT_NAMES[(((pc + semitones) % 12) + 12) % 12], ...rest].join(':');
-};
 
 /**
  * Puts a line inside an instrument's written range: first the whole line moves by octaves to where most notes
@@ -352,8 +345,8 @@ export const fitRange = (notes: readonly NoteEvent[], [low, high]: readonly [num
 };
 
 /**
- * One melodic part written for an instrument: a transposing one (sax, trumpet, clarinet, horn) gets the notes, the
- * key and the chord names it reads; with no instrument the part stays in concert pitch. The clef is the
+ * One melodic part written for an instrument: a transposing one (sax, trumpet, clarinet, horn) gets the notes and the
+ * key signature it reads, while the chord symbols stay as heard (the band's chords do not change); with no instrument the part stays in concert pitch. The clef is the
  * instrument's, or follows the notes (bass clef for a low line).
  */
 export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLike, id: InstrumentId | undefined, octave = 0) => {
@@ -370,7 +363,7 @@ export const forInstrument = (notes: readonly NoteEvent[], analysis: AnalysisLik
   const root = (minor ? MINOR_BY_FIFTHS : MAJOR_BY_FIFTHS)[fifths + 7]!;
   return {
     notes: written,
-    analysis: { key: { ...analysis.key, root, label: `${root} ${analysis.key.mode}` }, chords: analysis.chords.map((c) => ({ ...c, raw: c.raw === 'N' || c.raw === 'X' ? c.raw : shiftChord(c.raw, offset) })) },
+    analysis: { key: { ...analysis.key, root, label: `${root} ${analysis.key.mode}` }, chords: analysis.chords },
     clef,
   };
 };
